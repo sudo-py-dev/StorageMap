@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 storagemap-core = { path = "../storagemap-core", features = ["serde"] }
 eframe = { version = "0.37", default-features = true, features = ["persistence"] }
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+jiff = "0.2"
 egui = "0.37"
 egui_extras = "0.37"
 fluent-bundle = "0.16"
