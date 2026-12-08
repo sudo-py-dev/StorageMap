@@ -128,8 +128,11 @@ pub fn date_time(unix_secs: i64) -> String {
 }
 
 fn local(unix_secs: i64, pattern: &str) -> String {
-    match chrono::DateTime::from_timestamp(unix_secs, 0) {
-        Some(t) if unix_secs > 0 => t.with_timezone(&chrono::Local).format(pattern).to_string(),
+    match jiff::Timestamp::from_second(unix_secs) {
+        Ok(t) if unix_secs > 0 => t
+            .to_zoned(jiff::tz::TimeZone::system())
+            .strftime(pattern)
+            .to_string(),
         _ => "-".into(),
     }
 }
@@ -185,6 +188,9 @@ mod tests {
     #[test]
     fn dates() {
         assert_eq!(date(0), "-");
+        assert_eq!(date(-5), "-");
+        assert_eq!(date(i64::MAX), "-");
+        assert_eq!(date_time(i64::MIN), "-");
         assert_eq!(date(1_700_000_000).len(), 10);
         assert_eq!(date_time(1_700_000_000).len(), 16);
     }
