@@ -425,7 +425,19 @@ fn toolbar(app: &mut App, ui: &mut Ui) {
                     ui.selectable_value(&mut settings.metric, *metric, i18n.t(id));
                 }
             });
-            ui.label(RichText::new(i18n.t("metric-label")).weak());
+            // The label is only a caption for the selector: leave it out when
+            // the buttons at the start of the row leave no room, instead of
+            // drawing it over them.
+            let label = egui::WidgetText::from(RichText::new(i18n.t("metric-label")).weak())
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                );
+            if ui.available_width() >= label.size().x + ui.spacing().item_spacing.x {
+                ui.label(label);
+            }
         });
     });
 }
