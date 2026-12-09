@@ -60,7 +60,7 @@ impl Job {
         kind: Kind,
         items: Vec<(NodeId, PathBuf)>,
         bytes: u64,
-        ctx: &egui::Context,
+        waker: &crate::wake::Waker,
     ) -> std::io::Result<Job> {
         let total = match &kind {
             Kind::Zip(_) => bytes,
@@ -69,12 +69,12 @@ impl Job {
         };
         let done = Arc::new(AtomicU64::new(0));
         let (tx, rx) = mpsc::channel();
-        let (thread_kind, thread_done, ctx) = (kind.clone(), Arc::clone(&done), ctx.clone());
+        let (thread_kind, thread_done, waker) = (kind.clone(), Arc::clone(&done), waker.clone());
         std::thread::Builder::new()
             .name("storagemap-bulk".into())
             .spawn(move || {
                 let _ = tx.send(run(&thread_kind, items, &thread_done));
-                ctx.request_repaint();
+                waker.wake();
             })?;
         Ok(Job {
             kind,

@@ -1,20 +1,11 @@
 //! Translations (Project Fluent) plus right-to-left support.
 //!
-//! Every user-visible string goes through [`I18n`]: `t`/`ta` translate and
-//! return text already in visual order; `v` does the same for dynamic text
-//! such as file names.
-
-pub mod bidi;
-
-use std::cell::RefCell;
-use std::collections::HashMap;
+//! Every user-visible string goes through [`I18n`]: `t`/`ta` translate,
+//! `v` cleans dynamic text such as file names. Slint does the bidi layout.
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource, FluentValue};
 use serde::{Deserialize, Serialize};
 use unic_langid::LanguageIdentifier;
-
-/// Cached visual strings before the cache is flushed (file names are unbounded).
-const VISUAL_CACHE_LIMIT: usize = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Lang {
@@ -58,9 +49,9 @@ impl Lang {
 
     fn source(self) -> &'static str {
         match self {
-            Lang::En => include_str!("../../locales/en.ftl"),
-            Lang::He => include_str!("../../locales/he.ftl"),
-            Lang::Ar => include_str!("../../locales/ar.ftl"),
+            Lang::En => include_str!("../locales/en.ftl"),
+            Lang::He => include_str!("../locales/he.ftl"),
+            Lang::Ar => include_str!("../locales/ar.ftl"),
         }
     }
 
@@ -87,7 +78,6 @@ pub struct I18n {
     lang: Lang,
     bundle: FluentBundle<FluentResource>,
     fallback: FluentBundle<FluentResource>,
-    visual_cache: RefCell<HashMap<String, String>>,
 }
 
 impl I18n {
@@ -96,7 +86,6 @@ impl I18n {
             lang,
             bundle: bundle(lang),
             fallback: bundle(Lang::En),
-            visual_cache: RefCell::default(),
         }
     }
 
@@ -108,33 +97,36 @@ impl I18n {
         self.dir() == Direction::Rtl
     }
 
-    /// Translated text, visual order.
+    /// Translated text, ready to display. Slint lays out bidirectional
+    /// text itself, so this is logical order.
     pub fn t(&self, id: &str) -> String {
-        self.v(&self.raw(id, None))
+        self.raw(id, None)
     }
 
-    /// Translated text with arguments, visual order.
+    /// Translated text with arguments, ready to display. Arguments stay
+    /// wrapped in Unicode isolates so a Latin path inside a Hebrew sentence
+    /// keeps its own direction.
     pub fn ta(&self, id: &str, args: &[(&str, FluentValue<'_>)]) -> String {
-        self.v(&self.la(id, args))
-    }
-
-    /// Translated text with arguments, logical order, for composing into
-    /// larger strings that are converted once at the end.
-    pub fn la(&self, id: &str, args: &[(&str, FluentValue<'_>)]) -> String {
         let mut fa = FluentArgs::new();
         for (k, val) in args {
             fa.set(*k, val.clone());
         }
-        strip_isolates(&self.raw(id, Some(&fa)))
+        self.raw(id, Some(&fa))
     }
 
-    /// Translated text in logical order (for clipboard, file names, OS dialogs).
+    /// Translated text with arguments and no bidi controls, for the
+    /// clipboard, file names and OS dialogs.
+    pub fn la(&self, id: &str, args: &[(&str, FluentValue<'_>)]) -> String {
+        strip_isolates(&self.ta(id, args))
+    }
+
+    /// Translated text without bidi controls (clipboard, file names, OS dialogs).
     pub fn logical(&self, id: &str) -> String {
         strip_isolates(&self.raw(id, None))
     }
 
     /// A plural message: `$count` selects the plural form, `$n` is the
-    /// grouped number shown. Logical order.
+    /// grouped number shown.
     pub fn count(&self, id: &str, n: u64) -> String {
         self.la(
             id,
@@ -142,21 +134,11 @@ impl I18n {
         )
     }
 
-    /// Dynamic text (file names, paths) in visual order for this UI direction.
+    /// Dynamic text (file names, paths, OS errors) made safe to display:
+    /// bidi override and embedding controls are removed, so a crafted file
+    /// name cannot flip the text around it.
     pub fn v(&self, text: &str) -> String {
-        if !bidi::has_rtl(text) {
-            return strip_isolates(text);
-        }
-        let mut cache = self.visual_cache.borrow_mut();
-        if let Some(hit) = cache.get(text) {
-            return hit.clone();
-        }
-        if cache.len() >= VISUAL_CACHE_LIMIT {
-            cache.clear();
-        }
-        let out = bidi::visual(text, self.dir());
-        cache.insert(text.to_owned(), out.clone());
-        out
+        clean(text)
     }
 
     fn raw(&self, id: &str, args: Option<&FluentArgs<'_>>) -> String {
@@ -203,6 +185,20 @@ fn strip_isolates(text: &str) -> String {
     text.replace(['\u{2068}', '\u{2069}'], "")
 }
 
+/// Removes every bidi control character (embeddings, overrides, isolates,
+/// marks) from untrusted text.
+pub fn clean(text: &str) -> String {
+    const CONTROLS: [char; 12] = [
+        '\u{200E}', '\u{200F}', '\u{061C}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}',
+        '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+    ];
+    if text.contains(CONTROLS) {
+        text.replace(CONTROLS, "")
+    } else {
+        text.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +233,32 @@ mod tests {
         }
     }
 
+    /// Every `Locale.tr("key")` in the interface names a message, so no
+    /// raw key ever shows on screen.
+    #[test]
+    fn every_interface_key_has_a_message() {
+        let en = ids(Lang::En);
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut missing = BTreeSet::new();
+        let mut found = 0;
+        for entry in std::fs::read_dir(&ui).expect("ui folder") {
+            let path = entry.expect("ui entry").path();
+            if path.extension().is_none_or(|e| e != "slint") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("slint file");
+            for part in text.split("Locale.tr(\"").skip(1) {
+                let key = part.split('"').next().unwrap_or_default();
+                found += 1;
+                if !en.contains(key) {
+                    missing.insert(format!("{key} ({})", path.display()));
+                }
+            }
+        }
+        assert!(found > 100, "only {found} keys found: did the call change?");
+        assert!(missing.is_empty(), "keys without a message: {missing:#?}");
+    }
+
     #[test]
     fn locale_files_parse_cleanly() {
         for lang in Lang::ALL {
@@ -266,6 +288,13 @@ mod tests {
         assert_eq!(Lang::from_locale("iw_IL.UTF-8"), Some(Lang::He));
         assert_eq!(Lang::from_locale("ar_EG"), Some(Lang::Ar));
         assert_eq!(Lang::from_locale("fr-FR"), None);
+    }
+
+    #[test]
+    fn crafted_names_lose_their_bidi_controls() {
+        let en = I18n::new(Lang::En);
+        assert_eq!(en.v("invoice\u{202E}fdp.exe"), "invoicefdp.exe");
+        assert_eq!(en.v("plain.txt"), "plain.txt");
     }
 
     #[test]

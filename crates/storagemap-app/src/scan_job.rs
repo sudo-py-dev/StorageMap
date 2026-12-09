@@ -23,7 +23,11 @@ pub enum Poll {
 }
 
 impl ScanJob {
-    pub fn start(root: PathBuf, opts: ScanOptions, ctx: egui::Context) -> std::io::Result<ScanJob> {
+    pub fn start(
+        root: PathBuf,
+        opts: ScanOptions,
+        waker: crate::wake::Waker,
+    ) -> std::io::Result<ScanJob> {
         let progress = Arc::new(ScanProgress::new());
         // Lets the UI show results while the scan runs.
         progress.enable_live();
@@ -36,7 +40,7 @@ impl ScanJob {
                     .map_err(|e: ScanError| e.to_string());
                 // The receiver may be gone if the user started another scan.
                 let _ = tx.send(result);
-                ctx.request_repaint();
+                waker.wake();
             })?;
         Ok(ScanJob {
             root,

@@ -1,40 +1,26 @@
-//! Screens and panels. Views draw from state and report intents as
-//! [`Action`]s; only the app applies them.
+//! What the app knows about each open scan, and the analyses behind every
+//! page, with no drawing: the UI bridge turns these into rows and images.
 
-mod changes;
+pub mod changes;
 pub mod chart;
-pub mod chrome;
-mod cleanup;
-mod details;
+pub mod cleanup;
+pub mod details;
 pub mod duplicates;
-mod lists;
-mod node_menu;
+pub mod lists;
+pub mod rename;
 pub mod search;
-pub mod selection;
-pub mod settings;
-mod start;
-mod table;
-mod tree_panel;
-mod treemap;
+pub mod tree_rows;
+pub mod treemap;
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use storagemap_core::analysis::{AgeStat, ExtensionStat, OwnerStat};
 use storagemap_core::snapshot::{Comparison, SnapshotInfo};
-use storagemap_core::{Backend, Metric, Node, NodeId, ScanResult, Tree};
+use storagemap_core::{Backend, Metric, NodeId, ScanResult, Tree};
 
-use crate::app::Action;
-use crate::fmt;
-use crate::i18n::I18n;
+use crate::glyph;
 use crate::settings::Settings;
-
-/// Read-only context plus the action sink, handed to every view.
-pub struct Env<'a> {
-    pub i18n: &'a I18n,
-    pub settings: &'a Settings,
-    pub actions: &'a mut Vec<Action>,
-}
 
 /// Share of its folder above which an item stands out.
 const LARGE_SHARE_OF_PARENT: f64 = 0.25;
@@ -42,64 +28,16 @@ const LARGE_SHARE_OF_PARENT: f64 = 0.25;
 /// tiny folder does not.
 const LARGE_SHARE_OF_SCAN: f64 = 0.02;
 
-impl Env<'_> {
-    /// Whether `id` should be highlighted as unusually large.
-    pub fn is_large(&self, tree: &Tree, id: NodeId) -> bool {
-        let metric = self.settings.metric;
-        self.settings.highlight_large
-            && id != tree.root()
-            && tree.share_of_parent(id, metric) >= LARGE_SHARE_OF_PARENT
-            && storagemap_core::ratio(
-                tree.node(id).metric(metric),
-                tree.node(tree.root()).metric(metric),
-            ) >= LARGE_SHARE_OF_SCAN
-    }
-
-    /// Translated, display-ready text.
-    pub fn t(&self, id: &str) -> String {
-        self.i18n.t(id)
-    }
-
-    pub fn push(&mut self, action: Action) {
-        self.actions.push(action);
-    }
-
-    /// Logical-order size text in the user's units.
-    pub fn size(&self, bytes: u64) -> String {
-        fmt::size(
-            bytes,
-            self.settings.unit,
-            usize::from(self.settings.decimals),
-            |id| self.i18n.logical(id),
-        )
-    }
-
-    /// Logical-order value of `node` for the active metric.
-    pub fn metric_text(&self, node: &Node) -> String {
-        match self.settings.metric {
-            Metric::Size => self.size(node.size),
-            Metric::Allocated => self.size(node.allocated),
-            Metric::FileCount => fmt::count(node.files),
-        }
-    }
-
-    /// Logical-order name of an owner id.
-    pub fn owner_name(&self, owner: u32) -> String {
-        if owner == storagemap_core::NO_OWNER {
-            return self.i18n.logical("owner-unknown");
-        }
-        crate::platform::user_name(owner).unwrap_or_else(|| {
-            self.i18n
-                .la("owner-id", &[("id", owner.to_string().into())])
-        })
-    }
-
-    pub fn metric_value_text(&self, value: u64) -> String {
-        match self.settings.metric {
-            Metric::FileCount => fmt::count(value),
-            _ => self.size(value),
-        }
-    }
+/// Whether `id` should be highlighted as unusually large.
+pub fn is_large(settings: &Settings, tree: &Tree, id: NodeId) -> bool {
+    let metric = settings.metric;
+    settings.highlight_large
+        && id != tree.root()
+        && tree.share_of_parent(id, metric) >= LARGE_SHARE_OF_PARENT
+        && storagemap_core::ratio(
+            tree.node(id).metric(metric),
+            tree.node(tree.root()).metric(metric),
+        ) >= LARGE_SHARE_OF_SCAN
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -118,39 +56,18 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// Tabs grouped by purpose: see the space, free it, explore it.
-    pub const GROUPS: [&[Tab]; 3] = [
-        &[Tab::Treemap, Tab::Chart, Tab::Details],
-        &[Tab::Cleanup, Tab::TopFiles, Tab::Duplicates],
-        &[Tab::Types, Tab::Ages, Tab::Changes, Tab::Search],
-    ];
-
-    pub const ALL: [Tab; 10] = [
-        Tab::Treemap,
-        Tab::Chart,
-        Tab::Details,
-        Tab::Cleanup,
-        Tab::TopFiles,
-        Tab::Duplicates,
-        Tab::Types,
-        Tab::Ages,
-        Tab::Changes,
-        Tab::Search,
-    ];
-
     pub fn icon(self) -> &'static str {
-        use crate::icons;
         match self {
-            Tab::Treemap => icons::TREEMAP,
-            Tab::Details => icons::DETAILS,
-            Tab::TopFiles => icons::LARGEST,
-            Tab::Types => icons::TYPES,
-            Tab::Ages => icons::AGE,
-            Tab::Search => icons::SEARCH,
-            Tab::Changes => icons::CHANGES,
-            Tab::Duplicates => icons::DUPLICATES,
-            Tab::Cleanup => icons::CLEANUP,
-            Tab::Chart => icons::CHART_DONUT,
+            Tab::Treemap => glyph::TREEMAP,
+            Tab::Details => glyph::DETAILS,
+            Tab::TopFiles => glyph::LARGEST,
+            Tab::Types => glyph::TYPES,
+            Tab::Ages => glyph::AGE,
+            Tab::Search => glyph::SEARCH,
+            Tab::Changes => glyph::CHANGES,
+            Tab::Duplicates => glyph::DUPLICATES,
+            Tab::Cleanup => glyph::CLEANUP,
+            Tab::Chart => glyph::CHART,
         }
     }
 
@@ -172,7 +89,7 @@ impl Tab {
 
 /// Path of `id` below the scanned folder, e.g. `Photos/beach.jpg`; the
 /// scanned folder itself is shown by name.
-pub(super) fn relative_path(tree: &Tree, id: NodeId) -> String {
+pub fn relative_path(tree: &Tree, id: NodeId) -> String {
     let full = tree.path(id);
     match full.strip_prefix(tree.root_path()) {
         Ok(rel) if rel.as_os_str().is_empty() => tree.name(id).to_string(),
@@ -212,7 +129,7 @@ impl<K: PartialEq, V> Cached<K, V> {
 }
 
 /// (focus, metric, generation): what most analyses depend on.
-pub(super) type AnalysisKey = (NodeId, Metric, u64);
+pub type AnalysisKey = (NodeId, Metric, u64);
 
 /// Everything about a loaded scan the UI keeps between frames.
 pub struct ScanView {
@@ -233,50 +150,44 @@ pub struct ScanView {
     /// Entries marked for a bulk action (move, copy, zip, rename, trash).
     pub marked: HashSet<NodeId>,
     pub tab: Tab,
-    /// When the tab last changed, for the content fade-in.
-    pub tab_changed: Option<std::time::Instant>,
     /// Bumped whenever the tree changes (deletions).
     pub generation: u64,
     pub expanded: HashSet<NodeId>,
     pub scroll_tree_to: Option<NodeId>,
-    /// Folder tree scroll offset and viewport height from the last frame.
-    pub(super) tree_scroll: (f32, f32),
     pub search_query: String,
-    /// The Search tab's field takes focus on its next frame (Ctrl+F, opening the tab).
-    pub focus_search: bool,
     pub search_edited: Option<std::time::Instant>,
     pub details_sort: details::Sort,
-    pub context_target: Option<NodeId>,
+    /// The treemap tile under the pointer, for its context menu.
+    pub hovered: Option<NodeId>,
     pub treemap: treemap::Cache,
-    pub(super) tree_rows: Cached<(Metric, u64, u64, tree_panel::TreeFilter), Vec<tree_panel::Row>>,
+    pub tree_rows: Cached<(Metric, u64, u64, tree_rows::TreeFilter), Vec<tree_rows::Row>>,
     /// Which files the folder tree counts.
-    pub tree_filter: tree_panel::TreeFilter,
-    pub(super) filtered: Cached<(tree_panel::TreeFilter, Metric, u64), Vec<u64>>,
-    pub(super) expansion_version: u64,
-    pub(super) top_files: Cached<AnalysisKey, Vec<NodeId>>,
-    pub(super) types: Cached<AnalysisKey, Vec<ExtensionStat>>,
-    pub(super) owners: Cached<AnalysisKey, Vec<OwnerStat>>,
+    pub tree_filter: tree_rows::TreeFilter,
+    pub filtered: Cached<(tree_rows::TreeFilter, Metric, u64), Vec<u64>>,
+    pub expansion_version: u64,
+    pub top_files: Cached<AnalysisKey, Vec<NodeId>>,
+    pub types: Cached<AnalysisKey, Vec<ExtensionStat>>,
+    pub owners: Cached<AnalysisKey, Vec<OwnerStat>>,
     /// The Types tab lists owners instead of file types.
-    pub(super) by_owner: bool,
+    pub by_owner: bool,
     /// Owners anywhere in the scan, for the folder tree's filter.
-    pub(super) all_owners: Cached<u64, Vec<u32>>,
-    pub(super) ages: Cached<(NodeId, u64), [AgeStat; 7]>,
-    pub(super) search: Cached<search::Key, Vec<search::Hit>>,
+    pub all_owners: Cached<u64, Vec<u32>>,
+    pub ages: Cached<(NodeId, u64), [AgeStat; 7]>,
+    pub search: Cached<search::Key, Vec<search::Hit>>,
     /// Search every open scan, not only this one.
-    pub(super) search_all_tabs: bool,
+    pub search_all_tabs: bool,
     pub search_filters: search::Filters,
-    pub(super) show_search_filters: bool,
-    pub(super) save_search_name: String,
-    pub(super) details_rows: Cached<(NodeId, details::Sort, u64), Vec<NodeId>>,
-    pub(super) chart: Cached<(NodeId, Metric, u64), Vec<chart::Slice>>,
+    pub show_search_filters: bool,
+    pub details_rows: Cached<(NodeId, details::Sort, u64), Vec<NodeId>>,
+    pub chart: Cached<(NodeId, Metric, u64), Vec<chart::Slice>>,
     /// Active comparison with an earlier snapshot.
     pub comparison: Option<Comparison>,
     /// Earlier snapshots of this folder, newest first.
     pub snapshots: Vec<SnapshotInfo>,
-    pub(super) change_rows: Cached<(NodeId, u64, i64), Vec<changes::Row>>,
-    pub(super) duplicates: duplicates::State,
-    pub(super) cleanup: Cached<(NodeId, u64), Vec<storagemap_core::cleanup::Suggestion>>,
-    pub(super) cleanup_expanded: HashSet<storagemap_core::cleanup::CleanupKind>,
+    pub change_rows: Cached<(NodeId, u64, i64), Vec<changes::Row>>,
+    pub duplicates: duplicates::State,
+    pub cleanup: Cached<(NodeId, u64), Vec<storagemap_core::cleanup::Suggestion>>,
+    pub cleanup_expanded: HashSet<storagemap_core::cleanup::CleanupKind>,
 }
 
 impl ScanView {
@@ -294,20 +205,16 @@ impl ScanView {
             selected: Some(root),
             marked: HashSet::new(),
             tab: Tab::default(),
-            // Fade the results in when a scan finishes.
-            tab_changed: Some(std::time::Instant::now()),
             generation: 0,
             expanded: HashSet::from([root]),
             scroll_tree_to: None,
-            tree_scroll: (0.0, 0.0),
             search_query: String::new(),
-            focus_search: false,
             search_edited: None,
             details_sort: details::Sort::default(),
-            context_target: None,
+            hovered: None,
             treemap: treemap::Cache::default(),
             tree_rows: Cached::default(),
-            tree_filter: tree_panel::TreeFilter::default(),
+            tree_filter: tree_rows::TreeFilter::default(),
             filtered: Cached::default(),
             expansion_version: 0,
             top_files: Cached::default(),
@@ -320,7 +227,6 @@ impl ScanView {
             search_all_tabs: false,
             search_filters: search::Filters::default(),
             show_search_filters: false,
-            save_search_name: String::new(),
             details_rows: Cached::default(),
             chart: Cached::default(),
             comparison: None,
@@ -375,7 +281,7 @@ impl ScanView {
         self.expanded = expanded.iter().filter_map(|p| self.tree.find(p)).collect();
         self.expanded.insert(root);
         self.scroll_tree_to = None;
-        self.context_target = None;
+        self.hovered = None;
         self.duplicates = duplicates::State::default();
         self.treemap.invalidate();
         self.generation += 1;

@@ -1,0 +1,168 @@
+// Design tokens (colours, spacing, type), the layout direction, the
+// translation hook and the icon font, shared by every component.
+
+import { Palette } from "std-widgets.slint";
+import "../../../assets/fonts/Phosphor.ttf";
+
+// Layout direction and translations. `tr` reads `rev`, so every bound
+// label re-translates when the language changes.
+export global Locale {
+    in property <bool> rtl;
+    in property <int> rev;
+    pure callback lookup(string, int) -> string;
+    public pure function tr(key: string) -> string {
+        return self.lookup(key, self.rev);
+    }
+}
+
+export global Theme {
+    // 0 follow the system, 1 light, 2 dark.
+    in property <int> preference;
+    out property <bool> dark: preference == 2 ? true
+        : preference == 1 ? false
+        : Palette.color-scheme == ColorScheme.dark;
+    // Reduced motion turns every animation off.
+    in property <bool> reduce-motion;
+
+    // The same cool neutrals and single blue accent as the author's other
+    // apps. Text keeps at least 4.5:1 on every background in both themes,
+    // and white keeps 4.5:1 on the primary and danger fills.
+    out property <color> bg: dark ? #14171c : #f5f7fa;
+    out property <color> surface: dark ? #1c2027 : #ffffff;
+    // Quiet fills: segmented controls, table headers, inline panels.
+    out property <color> surface-alt: dark ? #262b33 : #eef1f5;
+    out property <color> raised: surface;
+    out property <color> hover: dark ? #22272f : #f4f6f9;
+    out property <color> pressed: dark ? #2e343e : #e2e6ed;
+    out property <color> border: dark ? #2e343e : #e2e6ed;
+    out property <color> border-strong: dark ? #474e5a : #c9ced8;
+    out property <color> text: dark ? #e9edf3 : #111827;
+    out property <color> secondary: dark ? #c5ccd7 : #364152;
+    out property <color> muted: dark ? #a0a9b8 : #556074;
+    out property <color> faint: dark ? #7d8696 : #8a93a3;
+    out property <color> accent: dark ? #93b4ff : #2457d6;
+    // Soft accent behind icons, so a group of rows reads as one family.
+    out property <color> accent-soft: dark ? #1e2a40 : #eaf0fd;
+    out property <color> primary: dark ? #4b69a4 : #456398;
+    out property <color> primary-hover: dark ? #425e96 : #3c5788;
+    out property <color> primary-pressed: dark ? #395486 : #334b76;
+    out property <color> on-accent: #ffffff;
+    out property <color> selection: dark ? #1f3150 : #e8effd;
+    out property <color> danger: dark ? #ff9e97 : #b42318;
+    out property <color> danger-fill: dark ? #ae3a35 : #b42318;
+    out property <color> danger-soft: dark ? #3b2224 : #fdecea;
+    out property <color> success: dark ? #82dca2 : #17713b;
+    out property <color> success-soft: dark ? #1f3428 : #e6f4ea;
+    out property <color> warning: dark ? #f1c46b : #8a5a00;
+    out property <color> warning-soft: dark ? #3a3020 : #fdf3dc;
+    out property <color> large: dark ? #f1c46b : #b45309;
+    out property <color> bar: dark ? #7fa3f5 : #3d6bd8;
+    out property <color> bar-track: surface-alt;
+    out property <color> scrim: dark ? #000000a6 : #0f172a73;
+    out property <color> shadow: dark ? #00000066 : #0f172a1f;
+
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s5: 24px;
+    out property <length> s6: 32px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius: 8px;
+    out property <length> radius-lg: 12px;
+
+    // Type scale relative to the base size, so the interface zoom (which
+    // sets `base` and the window's default font size) scales every text
+    // and row height together. Components use `rem` for the same reason.
+    // At 100 % this is 12 / 13 / 15 / 20 / 24 px, like the other apps.
+    in property <length> base: 13px;
+    out property <length> font-xs: base * 0.85;
+    out property <length> font-sm: base * 0.923;
+    out property <length> font-md: base;
+    out property <length> font-lg: base * 1.154;
+    out property <length> font-xl: base * 1.54;
+    out property <length> font-xxl: base * 1.85;
+    out property <length> row: base * 2.3;
+    out property <length> control: base * 2.77;
+
+    out property <duration> fast: reduce-motion ? 0ms : 120ms;
+    out property <duration> normal: reduce-motion ? 0ms : 200ms;
+}
+
+// Phosphor icon glyphs (regular weight, MIT licensed, bundled font).
+export global Icon {
+    out property <string> family: "Phosphor";
+    out property <string> folder: "\u{E24A}";
+    out property <string> folder-open: "\u{E256}";
+    out property <string> file: "\u{E230}";
+    out property <string> link: "\u{E2E2}";
+    out property <string> rescan: "\u{E094}";
+    out property <string> stop: "\u{E46C}";
+    out property <string> up: "\u{E08E}";
+    out property <string> home: "\u{E2C2}";
+    out property <string> search: "\u{E30C}";
+    out property <string> settings: "\u{E272}";
+    out property <string> language: "\u{E4A2}";
+    out property <string> snapshot: "\u{E10E}";
+    out property <string> export: "\u{E20C}";
+    out property <string> trash: "\u{E4A6}";
+    out property <string> open: "\u{E5DE}";
+    out property <string> copy: "\u{E1CC}";
+    out property <string> close: "\u{E4F6}";
+    out property <string> github: "\u{E576}";
+    out property <string> update: "\u{E030}";
+    out property <string> shield: "\u{E40C}";
+    out property <string> lightning: "\u{E2DE}";
+    out property <string> check: "\u{E182}";
+    out property <string> warning: "\u{E4E0}";
+    out property <string> info: "\u{E2CE}";
+    out property <string> sparkle: "\u{E6A2}";
+    out property <string> treemap: "\u{E464}";
+    out property <string> details: "\u{E2F2}";
+    out property <string> cleanup: "\u{EC54}";
+    out property <string> largest: "\u{E446}";
+    out property <string> types: "\u{E158}";
+    out property <string> chart: "\u{EAA6}";
+    out property <string> bars: "\u{E152}";
+    out property <string> filter: "\u{E266}";
+    out property <string> plus: "\u{E3D4}";
+    out property <string> saved: "\u{E0EA}";
+    out property <string> move: "\u{E06C}";
+    out property <string> archive: "\u{E958}";
+    out property <string> rename: "\u{E3B4}";
+    out property <string> caret-left: "\u{E138}";
+    out property <string> caret-right: "\u{E13A}";
+    out property <string> caret-down: "\u{E136}";
+    out property <string> age: "\u{E19A}";
+    out property <string> changes: "\u{E1A0}";
+    out property <string> duplicates: "\u{E1CA}";
+    out property <string> general: "\u{E434}";
+    out property <string> appearance: "\u{E6C8}";
+    out property <string> integration: "\u{E596}";
+    out property <string> keyboard: "\u{E2D8}";
+    out property <string> drive: "\u{E29E}";
+    out property <string> usb: "\u{E956}";
+    out property <string> network: "\u{E288}";
+    out property <string> disc: "\u{E564}";
+    out property <string> memory: "\u{E9C4}";
+    out property <string> database: "\u{E1DE}";
+    out property <string> wrench: "\u{E5D4}";
+    out property <string> package: "\u{E390}";
+    out property <string> hourglass: "\u{E2B2}";
+    out property <string> scroll: "\u{EB7A}";
+    out property <string> bug: "\u{E5F4}";
+    out property <string> sun: "\u{E472}";
+    out property <string> moon: "\u{E330}";
+    out property <string> system: "\u{E32E}";
+    out property <string> more: "\u{E1FE}";
+    out property <string> tag: "\u{E478}";
+    out property <string> license: "\u{E750}";
+    out property <string> gear: "\u{E270}";
+    out property <string> hash: "\u{E2A2}";
+    out property <string> ruler: "\u{E6B8}";
+    out property <string> text-size: "\u{E6EE}";
+    out property <string> layers: "\u{E466}";
+    out property <string> eye: "\u{E220}";
+    out property <string> scale: "\u{E0A2}";
+    out property <string> drives: "\u{E2A0}";
+}

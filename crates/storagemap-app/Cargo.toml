@@ -1,7 +1,6 @@
 [package]
 name = "storagemap"
 description = "Fast disk space analyzer with treemap, snapshots and duplicate finder"
-homepage = "https://github.com/sudo-py-dev/StorageMap"
 repository = "https://github.com/sudo-py-dev/StorageMap"
 readme = "../../README.md"
 version.workspace = true
@@ -14,14 +13,13 @@ workspace = true
 
 [dependencies]
 storagemap-core = { path = "../storagemap-core", features = ["serde"] }
-eframe = { version = "0.37", default-features = true, features = ["persistence"] }
+# Slint crates move together: always the same exact version.
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "accessibility"] }
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 jiff = "0.2"
-egui = "0.37"
-egui_extras = "0.37"
 fluent-bundle = "0.16"
 unic-langid = { version = "0.9", features = ["macros"] }
 sys-locale = "0.3"
-unicode-bidi = "0.3"
 rfd = "0.17"
 trash = "5"
 open = "5"
@@ -41,9 +39,12 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
+slint-build = "=1.19.1"
 winresource = "0.1"
 
 [dev-dependencies]
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
+png = "0.18"
 
 [package.metadata.deb]
 name = "storagemap"

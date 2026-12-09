@@ -1,9 +1,9 @@
-//! Application state and the action dispatcher.
+//! Application state and the action dispatcher. The UI bridge turns user
+//! input into [`Action`]s and shows what this state holds.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::Ui;
 use storagemap_core::export::{self, Delimited, ReportLabels, ReportWriter};
 use storagemap_core::formats::{self, Format};
 use storagemap_core::snapshot::{self, Comparison, DEFAULT_MIN_FILE_SIZE, Snapshot};
@@ -11,17 +11,14 @@ use storagemap_core::{NodeId, ScanOptions, volumes};
 
 use crate::fmt;
 use crate::i18n::{I18n, Lang};
+use crate::model::{self, ScanView, Tab};
 use crate::platform;
-use crate::scan_job::{PROGRESS_REFRESH, Poll, ScanJob};
-use crate::settings::{STORAGE_KEY, Settings};
+use crate::scan_job::{Poll, ScanJob};
+use crate::settings::Settings;
 use crate::tabs::Tabs;
-use crate::views::{self, ScanView, Tab};
+use crate::wake::Waker;
 
-const TOAST_TIME: Duration = Duration::from_secs(4);
-const TOAST_FADE: f32 = 0.25;
-/// Share of the monitor the window takes on first launch.
-const FIRST_LAUNCH_SCREEN_SHARE: f32 = 0.82;
-const FIRST_LAUNCH_MAX: egui::Vec2 = egui::vec2(1680.0, 1050.0);
+pub const TOAST_TIME: Duration = Duration::from_secs(4);
 const VOLUME_REFRESH: Duration = Duration::from_secs(5);
 /// Snapshots kept per scanned folder; older ones are pruned.
 const MAX_SNAPSHOTS_PER_FOLDER: usize = 30;
@@ -76,18 +73,15 @@ pub enum Action {
     CopyPath(NodeId),
     AskTrash(NodeId),
     ConfirmTrash,
-    CancelTrash,
     ScanSubtree(NodeId),
     /// Opens the export options; `ConfirmExport` then asks where to save.
     ExportCsv,
     ConfirmExport,
     /// Copies the export as tab-separated text instead of saving it.
     CopyReport,
-    CancelExport,
     SetLang(Option<Lang>),
     RunAsAdmin,
     Integrate(bool),
-    About(bool),
     SaveSnapshot,
     CompareWith(PathBuf),
     BrowseSnapshot,
@@ -99,8 +93,6 @@ pub enum Action {
     SetDuplicateSha256(bool),
     /// Saves the found duplicate groups as CSV.
     ExportDuplicates,
-    /// Shows a message; the text is already in visual order.
-    Notify(String, bool),
     /// A bulk action on the marked entries, from the selection bar.
     Bulk(BulkRequest),
     RunBulkTrash,
@@ -110,12 +102,12 @@ pub enum Action {
     /// A table's full column order, as title ids.
     SetColumnOrder(&'static str, Vec<&'static str>),
     ResetColumns(&'static str),
-    SetChartStyle(crate::views::chart::Style),
+    SetChartStyle(crate::model::chart::Style),
     /// Saves the current search results as CSV, or copies them.
     ExportSearch,
     CopySearch,
     /// Saves a search by name, replacing one of the same name.
-    SaveSearch(crate::views::search::SavedSearch),
+    SaveSearch(crate::model::search::SavedSearch),
     DeleteSavedSearch(usize),
     OpenSettings,
     CheckUpdates,
@@ -126,13 +118,11 @@ pub enum Action {
     /// Don't announce this version again (manual checks still show it).
     SkipUpdate(String),
     RestartApp,
-    AskEmptyTrash(NodeId),
     ConfirmEmptyTrash,
-    CancelEmptyTrash,
 }
 
 pub struct Toast {
-    /// Display-ready (visual order) text.
+    /// Display-ready text.
     pub text: String,
     pub is_error: bool,
     pub shown_at: Instant,
@@ -142,14 +132,17 @@ impl Toast {
     pub fn expired(&self) -> bool {
         self.shown_at.elapsed() > TOAST_TIME
     }
+}
 
-    /// Opacity for a fade in and out at either end of its lifetime.
-    pub fn opacity(&self) -> f32 {
-        let t = self.shown_at.elapsed().as_secs_f32();
-        let fade_in = crate::theme::ease_out(t / TOAST_FADE);
-        let fade_out = crate::theme::ease_out((TOAST_TIME.as_secs_f32() - t) / TOAST_FADE);
-        fade_in.min(fade_out)
-    }
+/// Requests for the window, carried out by the UI shell.
+#[derive(Debug, Default)]
+pub struct WindowRequests {
+    /// Close the app (quit, relaunch as admin, installer took over).
+    pub close: bool,
+    /// New window title.
+    pub title: Option<String>,
+    /// Text to put on the clipboard.
+    pub clipboard: Option<String>,
 }
 
 pub struct App {
@@ -174,36 +167,29 @@ pub struct App {
         u64,
         std::sync::mpsc::Receiver<std::io::Result<usize>>,
     )>,
-    pub show_about: bool,
     /// The CSV export options dialog is open.
     pub show_export: bool,
     pub elevated: bool,
     pub actions: Vec<Action>,
-    devshot: Option<crate::devshot::DevShot>,
     /// Background snapshot writes; joined on exit so none is cut short.
     writers: Vec<std::thread::JoinHandle<()>>,
     pub show_settings: bool,
-    pub settings_section: views::settings::Section,
     pub updater: crate::update::Updater,
     pub update_dismissed: bool,
     pub show_release_notes: bool,
-    pub logo: egui::TextureHandle,
     /// A bulk action running on the marked entries, and the scan it acts on.
     pub bulk: Option<(crate::bulk::Job, PathBuf)>,
     pub confirm_bulk_trash: bool,
-    pub rename: Option<views::selection::RenameDialog>,
+    pub rename: Option<model::rename::RenameDialog>,
+    /// A duplicate trash or hard-link run waiting for confirmation.
+    pub confirm_duplicates: bool,
+    /// Wakes the UI thread when background work has news.
+    pub waker: Waker,
+    pub window: WindowRequests,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
-        let settings: Settings = cc
-            .storage
-            .and_then(|s| eframe::get_value(s, STORAGE_KEY))
-            .unwrap_or_default();
-        cc.egui_ctx.set_theme(settings.theme.preference());
-        crate::theme::install(&cc.egui_ctx);
-        crate::icons::install(&cc.egui_ctx);
-        cc.egui_ctx.set_zoom_factor(settings.ui_scale);
+    pub fn new(settings: Settings, initial: Option<PathBuf>, waker: Waker) -> Self {
         let mut app = App {
             i18n: I18n::new(settings.effective_lang()),
             settings,
@@ -217,30 +203,22 @@ impl App {
             confirm_trash: None,
             confirm_empty: None,
             emptying: None,
-            show_about: false,
             show_export: false,
             elevated: platform::is_elevated(),
             actions: Vec::new(),
-            devshot: crate::devshot::DevShot::from_env(),
             writers: Vec::new(),
             show_settings: false,
-            settings_section: views::settings::Section::default(),
             updater: crate::update::Updater::default(),
             update_dismissed: false,
             show_release_notes: false,
-            logo: load_logo(&cc.egui_ctx),
             bulk: None,
             confirm_bulk_trash: false,
             rename: None,
+            confirm_duplicates: false,
+            waker,
+            window: WindowRequests::default(),
         };
-        app.maybe_check_updates(&cc.egui_ctx);
-        let page = app.devshot.as_ref().and_then(|d| d.settings.as_deref());
-        if page == Some("export") {
-            app.show_export = true;
-        } else if let Some(section) = page.and_then(views::settings::Section::from_name) {
-            app.settings_section = section;
-            app.show_settings = true;
-        }
+        app.maybe_check_updates();
         if let Err(err) = std::thread::Builder::new()
             .name("storagemap-cleanup".into())
             .spawn(crate::update::cleanup_downloads)
@@ -270,14 +248,13 @@ impl App {
         });
     }
 
-    fn poll_job(&mut self, ctx: &egui::Context) {
+    fn poll_job(&mut self) {
         let Some(job) = &self.job else { return };
         match job.poll() {
             Poll::Running => {
                 if let Some(tree) = job.progress.take_partial() {
                     self.show_partial(tree, job.started.elapsed());
                 }
-                ctx.request_repaint_after(PROGRESS_REFRESH);
             }
             Poll::Done(result) => {
                 let root = job.root.clone();
@@ -285,10 +262,7 @@ impl App {
                 match result {
                     Ok(result) => {
                         self.settings.remember(root.clone());
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                            "{} - StorageMap",
-                            root.display()
-                        )));
+                        self.window.title = Some(format!("{} - StorageMap", root.display()));
                         let mut view = match self.take_live_tab() {
                             Some(mut live) => {
                                 live.finish(result);
@@ -300,18 +274,6 @@ impl App {
                         if self.settings.auto_snapshot && !view.cancelled {
                             self.writers.retain(|w| !w.is_finished());
                             self.writers.extend(save_snapshot_in_background(&view));
-                        }
-                        if let Some(tab) = self.devshot.as_ref().and_then(|d| d.tab) {
-                            view.tab = tab;
-                            if tab == Tab::Duplicates {
-                                let min = self.settings.duplicate_min_size;
-                                let sha = self.settings.duplicate_sha256;
-                                if let Err(err) =
-                                    views::duplicates::start_search(&mut view, min, sha, ctx)
-                                {
-                                    tracing::warn!(%err, "cannot start duplicate search");
-                                }
-                            }
                         }
                         self.open_tab(view);
                     }
@@ -395,33 +357,27 @@ impl App {
         self.tabs().take(|v| v.scanning)
     }
 
-    fn handle_dropped_folders(&mut self, ctx: &egui::Context) {
-        let dropped = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .map(|f| f.path().to_path_buf())
-                .collect::<Vec<_>>()
-        });
-        if let Some(dir) = dropped.into_iter().find(|p| p.is_dir()) {
-            self.actions.push(Action::StartScan(dir));
+    /// A folder dropped on the window is scanned.
+    pub fn dropped(&mut self, path: PathBuf) {
+        if path.is_dir() {
+            self.actions.push(Action::StartScan(path));
         }
     }
 
-    fn apply(&mut self, action: Action, ctx: &egui::Context) {
+    pub fn apply(&mut self, action: Action) {
         match action {
-            Action::StartScan(path) => self.start_scan(path, ctx),
+            Action::StartScan(path) => self.start_scan(path),
             Action::PickFolder => {
                 if let Some(dir) = rfd::FileDialog::new()
                     .set_title(self.i18n.logical("action-scan-folder"))
                     .pick_folder()
                 {
-                    self.start_scan(dir, ctx);
+                    self.start_scan(dir);
                 }
             }
             Action::Rescan => {
                 if let Some(root) = self.scan.as_ref().map(|s| s.tree.root_path().to_path_buf()) {
-                    self.start_scan(root, ctx);
+                    self.start_scan(root);
                 }
             }
             Action::Stop => {
@@ -452,7 +408,6 @@ impl App {
                     {
                         scan.set_focus(id);
                         scan.tab = Tab::Details;
-                        scan.tab_changed = Some(Instant::now());
                     }
                 }
             }
@@ -464,12 +419,11 @@ impl App {
             Action::Reveal(id) => self.on_path(id, |p| platform::reveal(&p)),
             Action::CopyPath(id) => {
                 if let Some(path) = self.path_of(id) {
-                    ctx.copy_text(path.to_string_lossy().into_owned());
+                    self.window.clipboard = Some(path.to_string_lossy().into_owned());
                     self.notify(self.i18n.t("copied"), false);
                 }
             }
             Action::AskTrash(_)
-            | Action::AskEmptyTrash(_)
             | Action::Bulk(_)
             | Action::RunBulkTrash
             | Action::RunBulkRename(_)
@@ -495,18 +449,14 @@ impl App {
                     }
                 }
             }
-            Action::AskEmptyTrash(id) => self.confirm_empty = Some(id),
-            Action::CancelEmptyTrash => self.confirm_empty = None,
-            Action::ConfirmEmptyTrash => self.start_emptying(ctx),
+            Action::ConfirmEmptyTrash => self.start_emptying(),
             Action::ConfirmTrash => self.trash_confirmed(),
-            Action::CancelTrash => self.confirm_trash = None,
             Action::ScanSubtree(id) => {
                 if let Some(path) = self.path_of(id) {
-                    self.start_scan(path, ctx);
+                    self.start_scan(path);
                 }
             }
             Action::ExportCsv => self.show_export = self.scan.is_some(),
-            Action::CancelExport => self.show_export = false,
             Action::ConfirmExport => {
                 self.show_export = false;
                 let depth = self.settings.export_depth.map_or(usize::MAX, usize::from);
@@ -514,7 +464,7 @@ impl App {
             }
             Action::CopyReport => {
                 self.show_export = false;
-                self.copy_report(Scope::Folder(CLIPBOARD_DEPTH), ctx);
+                self.copy_report(Scope::Folder(CLIPBOARD_DEPTH));
             }
             Action::SetLang(lang) => {
                 self.settings.lang = lang;
@@ -523,7 +473,7 @@ impl App {
             Action::RunAsAdmin => {
                 let root = self.scan.as_ref().map(|s| s.tree.root_path().to_path_buf());
                 match platform::relaunch_elevated(root.as_deref()) {
-                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Ok(()) => self.window.close = true,
                     Err(e) => self.notify(self.i18n.v(&e.to_string()), true),
                 }
             }
@@ -547,7 +497,6 @@ impl App {
                     }
                 }
             }
-            Action::About(show) => self.show_about = show,
             Action::SaveSnapshot => self.save_snapshot_now(),
             Action::CompareWith(file) => self.compare_with(&file),
             Action::OpenSnapshot(file) => self.open_snapshot(&file),
@@ -577,10 +526,9 @@ impl App {
             Action::SetDuplicateMinSize(size) => self.settings.duplicate_min_size = size,
             Action::SetDuplicateSha256(on) => self.settings.duplicate_sha256 = on,
             Action::ExportDuplicates => self.export_duplicates(),
-            Action::Notify(text, is_error) => self.notify(text, is_error),
-            Action::Bulk(request) => self.bulk_request(request, ctx),
-            Action::RunBulkTrash => self.start_bulk(crate::bulk::Kind::Trash, ctx),
-            Action::RunBulkRename(plans) => self.start_bulk(crate::bulk::Kind::Rename(plans), ctx),
+            Action::Bulk(request) => self.bulk_request(request),
+            Action::RunBulkTrash => self.start_bulk(crate::bulk::Kind::Trash),
+            Action::RunBulkRename(plans) => self.start_bulk(crate::bulk::Kind::Rename(plans)),
             Action::ToggleColumn(table, column) => self.settings.toggle_column(table, column),
             Action::SetColumnOrder(table, order) => {
                 let order = order.into_iter().map(str::to_owned).collect();
@@ -589,7 +537,7 @@ impl App {
             Action::ResetColumns(table) => self.settings.reset_columns(table),
             Action::SetChartStyle(style) => self.settings.chart_style = style,
             Action::ExportSearch => self.export_report(Scope::SearchResults),
-            Action::CopySearch => self.copy_report(Scope::SearchResults, ctx),
+            Action::CopySearch => self.copy_report(Scope::SearchResults),
             Action::SaveSearch(search) => {
                 let saved = &mut self.settings.saved_searches;
                 saved.retain(|s| s.name != search.name);
@@ -604,10 +552,10 @@ impl App {
             Action::CheckUpdates => {
                 self.update_dismissed = false;
                 self.settings.skipped_update = None;
-                self.updater.start_check(ctx);
+                self.updater.start_check(&self.waker);
                 self.settings.last_update_check = fmt::now_unix();
             }
-            Action::InstallUpdate => self.updater.start_install(ctx),
+            Action::InstallUpdate => self.updater.start_install(&self.waker),
             Action::DismissUpdate => self.update_dismissed = true,
             Action::ShowReleaseNotes(show) => self.show_release_notes = show,
             Action::SkipUpdate(version) => {
@@ -616,7 +564,7 @@ impl App {
                 self.show_release_notes = false;
             }
             Action::RestartApp => match crate::update::relaunch() {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Ok(()) => self.window.close = true,
                 Err(e) => self.notify(self.i18n.v(&e.to_string()), true),
             },
             Action::OpenUrl(url) => {
@@ -630,7 +578,7 @@ impl App {
         }
     }
 
-    fn start_scan(&mut self, path: PathBuf, ctx: &egui::Context) {
+    fn start_scan(&mut self, path: PathBuf) {
         if let Some(job) = &self.job {
             job.cancel();
         }
@@ -654,7 +602,7 @@ impl App {
             threads: 0,
             filter: self.settings.scan_filter.clone(),
         };
-        match ScanJob::start(path, opts, ctx.clone()) {
+        match ScanJob::start(path, opts, self.waker.clone()) {
             Ok(job) => self.job = Some(job),
             Err(e) => {
                 for view in self.tabs_mut() {
@@ -847,12 +795,12 @@ impl App {
 
     /// Copies the report as tab-separated text, which pastes into
     /// spreadsheets as a table.
-    fn copy_report(&mut self, scope: Scope, ctx: &egui::Context) {
+    fn copy_report(&mut self, scope: Scope) {
         let mut buf = std::io::Cursor::new(Vec::new());
         let result = self.write_report(scope, &mut buf, None);
         match result {
             Ok(()) => {
-                ctx.copy_text(String::from_utf8_lossy(buf.get_ref()).into_owned());
+                self.window.clipboard = Some(String::from_utf8_lossy(buf.get_ref()).into_owned());
                 self.notify(self.i18n.t("report-copied"), false);
             }
             Err(e) => {
@@ -865,7 +813,7 @@ impl App {
     }
 
     /// Asks where (for move, copy and zip) or confirms, then starts.
-    fn bulk_request(&mut self, request: BulkRequest, ctx: &egui::Context) {
+    fn bulk_request(&mut self, request: BulkRequest) {
         let Some(scan) = &self.scan else { return };
         let top = scan.marked_top();
         if top.is_empty() || self.bulk.is_some() {
@@ -879,12 +827,12 @@ impl App {
         match request {
             BulkRequest::MoveTo => {
                 if let Some(dest) = pick_folder("bulk-move-title") {
-                    self.start_bulk(crate::bulk::Kind::MoveTo(dest), ctx);
+                    self.start_bulk(crate::bulk::Kind::MoveTo(dest));
                 }
             }
             BulkRequest::CopyTo => {
                 if let Some(dest) = pick_folder("bulk-copy-title") {
-                    self.start_bulk(crate::bulk::Kind::CopyTo(dest), ctx);
+                    self.start_bulk(crate::bulk::Kind::CopyTo(dest));
                 }
             }
             BulkRequest::Zip => {
@@ -898,19 +846,19 @@ impl App {
                     .add_filter("ZIP", &["zip"])
                     .save_file()
                 {
-                    self.start_bulk(crate::bulk::Kind::Zip(archive), ctx);
+                    self.start_bulk(crate::bulk::Kind::Zip(archive));
                 }
             }
             BulkRequest::Rename => {
                 let paths = top.iter().map(|&id| scan.tree.path(id)).collect();
-                self.rename = Some(views::selection::RenameDialog::new(paths));
+                self.rename = Some(model::rename::RenameDialog::new(paths));
             }
             BulkRequest::Trash => self.confirm_bulk_trash = true,
         }
     }
 
     /// Runs `kind` on the marked entries of the shown scan.
-    fn start_bulk(&mut self, kind: crate::bulk::Kind, ctx: &egui::Context) {
+    fn start_bulk(&mut self, kind: crate::bulk::Kind) {
         let Some(scan) = &self.scan else { return };
         let items: Vec<(NodeId, PathBuf)> = match &kind {
             crate::bulk::Kind::Rename(plans) => plans
@@ -930,7 +878,7 @@ impl App {
         };
         let bytes = items.iter().map(|(id, _)| scan.tree.node(*id).size).sum();
         let root = scan.tree.root_path().to_path_buf();
-        match crate::bulk::Job::start(kind, items, bytes, ctx) {
+        match crate::bulk::Job::start(kind, items, bytes, &self.waker) {
             Ok(job) => self.bulk = Some((job, root)),
             Err(e) => self.notify(self.i18n.v(&e.to_string()), true),
         }
@@ -1018,7 +966,7 @@ impl App {
             i.logical("csv-modified-utc"),
         ];
         let result = std::fs::File::create(&target)
-            .and_then(|f| views::duplicates::export(scan, headers, readable, f));
+            .and_then(|f| model::duplicates::export(scan, headers, readable, f));
         let text = match &result {
             Ok(()) => i.ta("exported", &[("path", target.display().to_string().into())]),
             Err(e) => i.ta("export-failed", &[("error", e.to_string().into())]),
@@ -1108,31 +1056,30 @@ impl App {
     }
 
     /// Daily background update check, if enabled.
-    fn maybe_check_updates(&mut self, ctx: &egui::Context) {
+    fn maybe_check_updates(&mut self) {
         let now = fmt::now_unix();
         if self.settings.check_updates
-            && self.devshot.is_none()
             && now - self.settings.last_update_check >= crate::update::CHECK_INTERVAL_SECS
         {
             self.settings.last_update_check = now;
-            self.updater.start_check(ctx);
+            self.updater.start_check(&self.waker);
         }
     }
 
     /// Empties the trash on a worker thread: it can hold many gigabytes.
-    fn start_emptying(&mut self, ctx: &egui::Context) {
+    fn start_emptying(&mut self) {
         let (Some(id), Some(scan)) = (self.confirm_empty.take(), &self.scan) else {
             return;
         };
         let size = scan.tree.node(id).size;
         let path = scan.tree.path(id);
         let (tx, rx) = std::sync::mpsc::channel();
-        let ctx = ctx.clone();
+        let waker = self.waker.clone();
         let spawned = std::thread::Builder::new()
             .name("storagemap-empty-trash".into())
             .spawn(move || {
                 let _ = tx.send(platform::empty_trash(&path));
-                ctx.request_repaint();
+                waker.wake();
             });
         match spawned {
             Ok(_) => {
@@ -1143,16 +1090,13 @@ impl App {
         }
     }
 
-    fn poll_emptying(&mut self, ctx: &egui::Context) {
+    fn poll_emptying(&mut self) {
         let Some((id, size, rx)) = &self.emptying else {
             return;
         };
         let result = match rx.try_recv() {
             Ok(result) => result,
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(PROGRESS_REFRESH);
-                return;
-            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 Err(std::io::Error::other("stopped"))
             }
@@ -1181,34 +1125,15 @@ impl App {
         }
     }
 
-    fn poll_updater(&mut self, ctx: &egui::Context) {
+    fn poll_updater(&mut self) {
         self.updater.poll();
         if matches!(
             self.updater,
             crate::update::Updater::Finished(crate::update::Installed::QuitNow)
         ) {
             // The installer replaces the app and relaunches it.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.window.close = true;
         }
-    }
-
-    /// First launch: take a comfortable share of the monitor, centred.
-    /// Later launches restore the size the user left it at.
-    fn size_window_on_first_launch(&mut self, ctx: &egui::Context) {
-        if self.settings.window_sized {
-            return;
-        }
-        let Some(monitor) = ctx.input(|i| i.viewport().monitor_size) else {
-            return;
-        };
-        let size = (monitor * FIRST_LAUNCH_SCREEN_SHARE)
-            .min(FIRST_LAUNCH_MAX)
-            .max(egui::vec2(760.0, 480.0));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
-            ((monitor - size) / 2.0).to_pos2(),
-        ));
-        self.settings.window_sized = true;
     }
 
     fn refresh_volumes(&mut self) {
@@ -1217,84 +1142,82 @@ impl App {
             self.volumes_at = Instant::now();
         }
     }
-}
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.poll_job(&ctx);
-        self.handle_dropped_folders(&ctx);
+    /// Picks up background results and applies queued actions. Called by
+    /// the UI after every user action, on wake-ups and while busy.
+    pub fn tick(&mut self) {
+        self.poll_job();
         self.refresh_volumes();
         if self.toast.as_ref().is_some_and(Toast::expired) {
             self.toast = None;
         }
-        self.size_window_on_first_launch(&ctx);
-        self.poll_updater(&ctx);
-        self.poll_emptying(&ctx);
+        self.poll_updater();
+        self.poll_emptying();
         self.poll_bulk();
-        // Ctrl +/- zoom is built into egui; remember whatever the user picked.
-        self.settings.ui_scale = ctx.zoom_factor();
-
-        views::chrome::top_bar(self, ui);
-        views::chrome::update_banner(self, ui);
-        views::chrome::scan_tabs(self, ui);
-        views::chrome::status_bar(self, ui);
-        views::chrome::body(self, ui);
-        views::chrome::modals(self, &ctx);
-        views::settings::window(self, &ctx);
-        views::chrome::toast(self, &ctx);
-        views::chrome::keyboard(self, &ctx);
-
-        for action in std::mem::take(&mut self.actions) {
-            self.apply(action, &ctx);
-        }
-        if self.toast.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-        if let Some(shot) = &mut self.devshot {
-            // Idle: no scan running, and either results or the start screen
-            // shown; or, for a live capture, the running scan's view shown.
-            let idle = if shot.live {
-                self.scan.as_ref().is_some_and(|s| s.scanning)
-            } else {
-                self.job.is_none()
-                    && self.actions.is_empty()
-                    && self
-                        .scan
-                        .as_ref()
-                        .is_none_or(|s| !views::duplicates::is_running(s))
-            };
-            shot.frame(&ctx, idle);
+        self.poll_duplicates();
+        // Actions may queue more actions (a finished bulk move rescans).
+        for _ in 0..4 {
+            let actions = std::mem::take(&mut self.actions);
+            if actions.is_empty() {
+                break;
+            }
+            for action in actions {
+                self.apply(action);
+            }
         }
     }
 
-    fn on_exit(&mut self) {
+    /// Reports a finished duplicate trash or hard-link run.
+    fn poll_duplicates(&mut self) {
+        let Some(scan) = &mut self.scan else { return };
+        let Some(done) = model::duplicates::poll(scan) else {
+            return;
+        };
+        let i = &self.i18n;
+        let done_id = match done.op {
+            model::duplicates::Op::Trash => "dup-trashed",
+            model::duplicates::Op::HardLink => "dup-linked",
+        };
+        let mut text = i.count(done_id, done.ok as u64);
+        if let Some(first) = done.failed.first() {
+            text = format!(
+                "{text} · {}",
+                i.la(
+                    "dup-failed",
+                    &[
+                        ("count", (done.failed.len() as u64).into()),
+                        ("error", first.clone().into())
+                    ]
+                )
+            );
+        }
+        let failed = !done.failed.is_empty();
+        self.notify(text, failed);
+    }
+
+    /// Whether something runs in the background that the UI should watch
+    /// (progress to show, results to pick up).
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+            || self.bulk.is_some()
+            || self.emptying.is_some()
+            || self.toast.is_some()
+            || self.updater.is_busy()
+            || self
+                .scan
+                .as_ref()
+                .is_some_and(|s| model::duplicates::is_running(s) || model::search::pending(s))
+    }
+
+    /// Lets background snapshot writes finish before the app exits.
+    pub fn exit(&mut self) {
         for writer in self.writers.drain(..) {
             if writer.join().is_err() {
                 tracing::warn!("snapshot writer panicked");
             }
         }
     }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, STORAGE_KEY, &self.settings);
-    }
 }
-
-/// The app icon as a texture for the header and start screen.
-fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
-    let image = eframe::icon_data::from_png_bytes(LOGO_PNG)
-        .map(|icon| {
-            egui::ColorImage::from_rgba_unmultiplied(
-                [icon.width as usize, icon.height as usize],
-                &icon.rgba,
-            )
-        })
-        .unwrap_or_else(|_| egui::ColorImage::filled([1, 1], crate::theme::ACCENT));
-    ctx.load_texture("storagemap-logo", image, egui::TextureOptions::LINEAR)
-}
-
-pub const LOGO_PNG: &[u8] = include_bytes!("../../../assets/icon/storagemap-128.png");
 
 /// Captures on the UI thread (fast, read-only) and writes on a worker.
 fn save_snapshot_in_background(view: &ScanView) -> Option<std::thread::JoinHandle<()>> {

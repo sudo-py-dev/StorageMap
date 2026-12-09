@@ -1,0 +1,491 @@
+// In-window dialogs (confirmations, rename, export, release notes) and
+// the settings panel.
+
+import { ComboBox, LineEdit, TextEdit, ScrollView, SpinBox, AboutSlint } from "std-widgets.slint";
+import { Theme, Locale, Icon } from "theme.slint";
+import { Row, Spacer, Label, Muted, SectionTitle, Glyph, Button, IconButton, Segmented, Switch, Toggle, Check, Card, ListCard, Divider, RowDivider, IconTile, Chip, SettingRow, SettingBlock, LinkRow, Dialog, DialogButtons } from "widgets.slint";
+import { S } from "state.slint";
+
+component Confirm inherits Dialog {
+    in property <string> confirm-text;
+    in property <string> confirm-verb;
+    in property <bool> danger: true;
+    icon: danger ? Icon.trash : Icon.warning;
+    tone: danger ? 1 : 0;
+    cancel => { S.act("dialog-cancel", 0, ""); }
+    Label { text: S.dialog-text; wrap: word-wrap; color: Theme.secondary; }
+    if S.dialog-detail != "" : Muted { text: S.dialog-detail; wrap: word-wrap; }
+    DialogButtons {
+        Button { kind: 2; text: Locale.tr("cancel"); clicked => { S.act("dialog-cancel", 0, ""); } }
+        Button {
+            kind: root.danger ? 3 : 1;
+            icon: Icon.trash;
+            text: root.confirm-text;
+            clicked => { S.act(root.confirm-verb, 0, ""); }
+        }
+    }
+}
+
+// A labelled control in a dialog: the label above it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: Theme.s1;
+    Label { text: root.label; font-size: Theme.font-sm; font-weight: 600; color: Theme.secondary; }
+    @children
+}
+
+component RenameDialog inherits Dialog {
+    title: Locale.tr("rename-title");
+    subtitle: S.dialog-text;
+    icon: Icon.rename;
+    card-width: 560px;
+    cancel => { S.act("dialog-cancel", 0, ""); }
+    Row {
+        spacing: Theme.s3;
+        Field {
+            horizontal-stretch: 1;
+            label: Locale.tr("rename-find");
+            LineEdit {
+                text <=> S.rename-find;
+                accessible-label: Locale.tr("rename-find");
+                edited => { S.act("rename-changed", 0, ""); }
+                init => { self.focus(); }
+            }
+        }
+        Field {
+            horizontal-stretch: 1;
+            label: Locale.tr("rename-replace");
+            LineEdit {
+                text <=> S.rename-replace;
+                accessible-label: Locale.tr("rename-replace");
+                edited => { S.act("rename-changed", 0, ""); }
+            }
+        }
+    }
+    Rectangle {
+        height: 10rem;
+        border-radius: Theme.radius;
+        background: Theme.surface-alt;
+        ScrollView {
+            VerticalLayout {
+                padding: Theme.s3;
+                spacing: 2px;
+                alignment: start;
+                for line in S.rename-preview : Label { text: line; font-size: Theme.font-sm; }
+            }
+        }
+    }
+    if S.rename-problem != "" : Label { text: S.rename-problem; color: Theme.danger; wrap: word-wrap; }
+    DialogButtons {
+        Button { kind: 2; text: Locale.tr("cancel"); clicked => { S.act("dialog-cancel", 0, ""); } }
+        Button {
+            kind: 1;
+            icon: Icon.rename;
+            text: Locale.tr("rename-apply");
+            enabled: S.rename-ok;
+            clicked => { S.act("rename-apply", 0, ""); }
+        }
+    }
+}
+
+component ExportDialog inherits Dialog {
+    title: Locale.tr("export-title");
+    subtitle: S.dialog-text;
+    icon: Icon.export;
+    card-width: 600px;
+    cancel => { S.act("dialog-cancel", 0, ""); }
+    Row {
+        spacing: Theme.s3;
+        Field {
+            horizontal-stretch: 1;
+            label: Locale.tr("export-format");
+            ComboBox { model: S.export-formats; current-index: S.export-format; accessible-label: Locale.tr("export-format"); selected => { S.act("export-format", self.current-index, ""); } }
+        }
+        Field {
+            horizontal-stretch: 1;
+            label: Locale.tr("export-depth");
+            ComboBox { model: S.export-depths; current-index: S.export-depth; accessible-label: Locale.tr("export-depth"); selected => { S.act("export-depth", self.current-index, ""); } }
+        }
+        Field {
+            horizontal-stretch: 1;
+            label: Locale.tr("export-include");
+            ComboBox { model: S.export-includes; current-index: S.export-include; accessible-label: Locale.tr("export-include"); selected => { S.act("export-include", self.current-index, ""); } }
+        }
+    }
+    Switch {
+        text: Locale.tr("export-sizes-readable");
+        checked: S.export-readable;
+        toggled(on) => { S.act("export-readable", on ? 1 : 0, ""); }
+    }
+    SectionTitle { text: Locale.tr("export-columns"); }
+    FlexboxLayout {
+        flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+        flex-wrap: wrap;
+        spacing: Theme.s3;
+        for c[i] in S.export-columns : Row {
+            spacing: Theme.s2;
+            Check {
+                checked: c.visible;
+                label: c.title;
+                toggled => { S.act("export-column", i, ""); }
+            }
+            Label { text: c.title; font-size: Theme.font-md; horizontal-stretch: 0; }
+        }
+    }
+    DialogButtons {
+        Button { kind: 2; text: Locale.tr("cancel"); clicked => { S.act("dialog-cancel", 0, ""); } }
+        Button { icon: Icon.copy; text: Locale.tr("export-copy"); clicked => { S.act("export-copy", 0, ""); } }
+        Button { kind: 1; icon: Icon.export; text: Locale.tr("export-save"); clicked => { S.act("export-save", 0, ""); } }
+    }
+}
+
+component ReleaseNotes inherits Dialog {
+    title: S.update-text;
+    icon: Icon.update;
+    card-width: 640px;
+    cancel => { S.act("dialog-cancel", 0, ""); }
+    Rectangle {
+        height: 18rem;
+        border-radius: Theme.radius;
+        background: Theme.surface-alt;
+        ScrollView {
+            VerticalLayout {
+                padding: Theme.s4;
+                alignment: start;
+                Label { text: S.release-notes; wrap: word-wrap; color: Theme.secondary; }
+            }
+        }
+    }
+    DialogButtons {
+        Button { kind: 2; text: Locale.tr("update-skip"); clicked => { S.act("update-skip", 0, ""); } }
+        Spacer {}
+        Button { text: Locale.tr("action-close"); clicked => { S.act("dialog-cancel", 0, ""); } }
+        Button { kind: 1; icon: Icon.update; text: Locale.tr("update-install"); clicked => { S.act("update-install", 0, ""); } }
+    }
+}
+
+// A switch setting: the whole row explains, the switch sits at the end.
+component ToggleRow inherits SettingRow {
+    in property <bool> checked;
+    callback toggled(bool);
+    Toggle {
+        checked: root.checked;
+        label: root.title;
+        toggled(on) => { root.toggled(on); }
+    }
+}
+
+// The settings, one scrolling panel of grouped cards. Changes apply at once.
+export component SettingsPage inherits Rectangle {
+    background: Theme.scrim;
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: Theme.normal; easing: ease-out; }
+
+    // Opened from "Keyboard shortcuts" or "About": scroll to that group.
+    function reveal() {
+        if S.settings-section == 5 {
+            sv.content-y = -min(shortcuts-title.y, sv.content-height - sv.visible-height);
+        } else if S.settings-section == 6 {
+            sv.content-y = -max(0px, sv.content-height - sv.visible-height);
+        }
+    }
+    Timer {
+        interval: 1ms;
+        triggered => {
+            self.stop();
+            close-button.focus();
+            root.reveal();
+        }
+    }
+
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { S.act("dialog-cancel", 0, ""); return accept; }
+            return reject;
+        }
+    }
+    Card {
+        width: min(860px, root.width - 2 * Theme.s5);
+        height: root.height - 2 * Theme.s5;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: 8px;
+        accessible-role: groupbox;
+        accessible-label: Locale.tr("settings-title");
+        VerticalLayout {
+            padding: Theme.s5;
+            padding-right: Locale.rtl ? Theme.s5 : Theme.s3;
+            padding-left: Locale.rtl ? Theme.s3 : Theme.s5;
+            spacing: Theme.s4;
+            Row {
+                spacing: Theme.s2;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: Locale.tr("settings-title"); font-size: Theme.font-xxl; font-weight: 700; }
+                    Muted { text: Locale.tr("settings-subtitle"); font-size: Theme.font-md; }
+                }
+                close-button := IconButton {
+                    icon: Icon.close;
+                    tip: Locale.tr("action-close");
+                    clicked => { S.act("dialog-cancel", 0, ""); }
+                }
+            }
+            sv := ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: Theme.s2;
+                    padding-bottom: Theme.s2;
+                    // Keeps the cards clear of the scroll bar.
+                    padding-right: Locale.rtl ? 0px : Theme.s3;
+                    padding-left: Locale.rtl ? Theme.s3 : 0px;
+
+                    SectionTitle { text: Locale.tr("settings-general"); }
+                    ListCard {
+                        SettingRow {
+                            icon: Icon.language;
+                            title: Locale.tr("setting-language");
+                            ComboBox { width: 14rem; model: S.languages; current-index: S.language; accessible-label: Locale.tr("setting-language"); selected => { S.act("set-language", self.current-index, ""); } }
+                        }
+                        RowDivider {}
+                        SettingRow {
+                            icon: Icon.ruler;
+                            title: Locale.tr("view-units");
+                            ComboBox { width: 14rem; model: S.units; current-index: S.unit; accessible-label: Locale.tr("view-units"); selected => { S.act("set-unit", self.current-index, ""); } }
+                        }
+                        RowDivider {}
+                        SettingRow {
+                            icon: Icon.hash;
+                            title: Locale.tr("view-decimals");
+                            SpinBox { width: 8rem; minimum: 0; maximum: 3; value: S.decimals; accessible-label: Locale.tr("view-decimals"); edited(v) => { S.act("set-decimals", v, ""); } }
+                        }
+                        RowDivider {}
+                        ToggleRow {
+                            icon: Icon.largest;
+                            title: Locale.tr("highlight-large");
+                            description: Locale.tr("setting-highlight-large-hint");
+                            checked: S.highlight-large;
+                            toggled(on) => { S.act("set-highlight-large", on ? 1 : 0, ""); }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    SectionTitle { text: Locale.tr("settings-appearance"); }
+                    ListCard {
+                        SettingRow {
+                            icon: Icon.appearance;
+                            title: Locale.tr("view-theme");
+                            // Settings store System, Light, Dark; the control shows Light, Dark, System.
+                            Segmented {
+                                options: [Locale.tr("theme-light"), Locale.tr("theme-dark"), Locale.tr("theme-system")];
+                                icons: [Icon.sun, Icon.moon, Icon.system];
+                                selected: S.theme == 0 ? 2 : S.theme - 1;
+                                activated(i) => { S.act("set-theme", i == 2 ? 0 : i + 1, ""); }
+                            }
+                        }
+                        RowDivider {}
+                        SettingRow {
+                            icon: Icon.scale;
+                            title: Locale.tr("setting-scale");
+                            description: Locale.tr("setting-scale-hint");
+                            ComboBox { width: 10rem; model: S.scales; current-index: S.scale; accessible-label: Locale.tr("setting-scale"); selected => { S.act("set-scale", self.current-index, ""); } }
+                        }
+                        RowDivider {}
+                        SettingRow {
+                            icon: Icon.layers;
+                            title: Locale.tr("treemap-depth");
+                            SpinBox { width: 8rem; minimum: 1; maximum: 12; value: S.treemap-depth; accessible-label: Locale.tr("treemap-depth"); edited(v) => { S.act("set-treemap-depth", v, ""); } }
+                        }
+                        RowDivider {}
+                        ToggleRow {
+                            icon: Icon.file;
+                            title: Locale.tr("treemap-files");
+                            checked: S.treemap-files;
+                            toggled(on) => { S.act("set-treemap-files", on ? 1 : 0, ""); }
+                        }
+                        RowDivider {}
+                        ToggleRow {
+                            icon: Icon.text-size;
+                            title: Locale.tr("treemap-labels");
+                            checked: S.treemap-labels;
+                            toggled(on) => { S.act("set-treemap-labels", on ? 1 : 0, ""); }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    SectionTitle { text: Locale.tr("settings-scanning"); }
+                    ListCard {
+                        ToggleRow {
+                            icon: Icon.drives;
+                            title: Locale.tr("option-cross-fs");
+                            description: Locale.tr("setting-cross-fs-hint");
+                            checked: S.cross-fs;
+                            toggled(on) => { S.act("set-cross-fs", on ? 1 : 0, ""); }
+                        }
+                        if S.windows : RowDivider {}
+                        if S.windows : ToggleRow {
+                            icon: Icon.lightning;
+                            title: Locale.tr("option-mft");
+                            description: Locale.tr("setting-mft-hint");
+                            checked: S.prefer-mft;
+                            toggled(on) => { S.act("set-prefer-mft", on ? 1 : 0, ""); }
+                        }
+                        RowDivider {}
+                        ToggleRow {
+                            icon: Icon.snapshot;
+                            title: Locale.tr("option-auto-snapshot");
+                            description: Locale.tr("setting-auto-snapshot-hint");
+                            checked: S.auto-snapshot;
+                            toggled(on) => { S.act("set-auto-snapshot", on ? 1 : 0, ""); }
+                        }
+                        RowDivider {}
+                        SettingBlock {
+                            icon: Icon.filter;
+                            title: Locale.tr("scan-exclude");
+                            description: Locale.tr("scan-exclude-hint");
+                            TextEdit {
+                                height: 5.5rem;
+                                text: S.excludes;
+                                accessible-label: Locale.tr("scan-exclude");
+                                edited(t) => { S.act("set-excludes", 0, t); }
+                            }
+                        }
+                        RowDivider {}
+                        SettingBlock {
+                            icon: Icon.plus;
+                            title: Locale.tr("scan-include");
+                            description: Locale.tr("scan-include-hint");
+                            TextEdit {
+                                height: 5.5rem;
+                                text: S.includes;
+                                accessible-label: Locale.tr("scan-include");
+                                edited(t) => { S.act("set-includes", 0, t); }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    SectionTitle { text: Locale.tr("settings-integration"); }
+                    ListCard {
+                        SettingRow {
+                            icon: Icon.integration;
+                            title: Locale.tr("settings-integration");
+                            description: Locale.tr("integration-hint");
+                            Button { icon: Icon.trash; kind: 2; text: Locale.tr("action-unintegrate"); clicked => { S.act("integrate", 0, ""); } }
+                            Button { icon: Icon.plus; text: Locale.tr("action-integrate"); clicked => { S.act("integrate", 1, ""); } }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    SectionTitle { text: Locale.tr("settings-updates"); }
+                    ListCard {
+                        SettingRow {
+                            icon: Icon.rescan;
+                            title: Locale.tr("setting-software-update");
+                            description: S.update-status;
+                            Button { text: Locale.tr("update-check-now"); enabled: !S.update-busy; clicked => { S.act("update-check", 0, ""); } }
+                        }
+                        RowDivider {}
+                        ToggleRow {
+                            icon: Icon.system;
+                            title: Locale.tr("setting-auto-update");
+                            description: Locale.tr("setting-auto-update-hint");
+                            checked: S.check-updates;
+                            toggled(on) => { S.act("set-check-updates", on ? 1 : 0, ""); }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    shortcuts-title := SectionTitle { text: Locale.tr("settings-shortcuts"); }
+                    ListCard {
+                        for k[i] in S.shortcuts : VerticalLayout {
+                            if i > 0 : Divider { }
+                            Row {
+                                padding-left: Theme.s4;
+                                padding-right: Theme.s4;
+                                spacing: Theme.s3;
+                                min-height: 2.9rem;
+                                Label { text: k.action; horizontal-stretch: 1; }
+                                Rectangle {
+                                    width: keys.preferred-width + Theme.s4;
+                                    height: 1.75rem;
+                                    border-radius: Theme.radius-sm;
+                                    background: Theme.surface-alt;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    keys := Text { text: k.keys; font-size: Theme.font-sm; font-weight: 600; color: Theme.secondary; }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle { height: Theme.s2; }
+                    SectionTitle { text: Locale.tr("settings-about"); }
+                    ListCard {
+                        Row {
+                            padding: Theme.s3;
+                            padding-left: Theme.s4;
+                            padding-right: Theme.s4;
+                            spacing: Theme.s3;
+                            min-height: 60px;
+                            Image {
+                                source: @image-url("../../../assets/icon/storagemap-128.png");
+                                width: 32px;
+                                height: 32px;
+                                accessible-role: none;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                spacing: 2px;
+                                alignment: center;
+                                Label { text: "StorageMap"; font-weight: 600; }
+                                Muted { text: Locale.tr("about-body"); wrap: word-wrap; }
+                            }
+                            Chip { text: S.version; }
+                        }
+                        RowDivider {}
+                        SettingRow {
+                            icon: Icon.shield;
+                            title: Locale.tr("about-privacy-title");
+                            description: Locale.tr("about-privacy");
+                        }
+                        RowDivider {}
+                        LinkRow {
+                            icon: Icon.github;
+                            title: Locale.tr("about-source");
+                            clicked => { S.act("open-repo", 0, ""); }
+                        }
+                        RowDivider {}
+                        LinkRow {
+                            icon: Icon.bug;
+                            title: Locale.tr("about-report");
+                            clicked => { S.act("open-issues", 0, ""); }
+                        }
+                        RowDivider {}
+                        Rectangle {
+                            height: 11rem;
+                            AboutSlint { }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component Dialogs inherits Rectangle {
+    // Confirmations: Rust sets the title, the button and the text.
+    if S.dialog == 1 || S.dialog == 2 || S.dialog == 3 || S.dialog == 9 : Confirm {
+        title: S.dialog-title;
+        confirm-text: S.dialog-confirm;
+        confirm-verb: "dialog-confirm";
+    }
+    if S.dialog == 4 : RenameDialog {}
+    if S.dialog == 5 : ExportDialog {}
+    if S.dialog == 7 : ReleaseNotes {}
+}

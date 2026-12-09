@@ -1,0 +1,355 @@
+// One table for every list in the app: the folder tree, details, largest
+// files, types, ages, search hits, changes, duplicates and cleanup.
+// Rows and columns come from Rust; the table reports what the user did.
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Locale, Icon } from "theme.slint";
+import { Row, Glyph, ShareBar, Check } from "widgets.slint";
+
+// kind: 0 text, 1 share bar (row.share), 2 mark tick box
+export struct Column {
+    key: string,
+    title: string,
+    width: length,
+    kind: int,
+    end: bool,
+    sortable: bool,
+    // 0 unsorted, 1 ascending, 2 descending
+    sort: int,
+    visible: bool,
+}
+
+// tone: 0 normal, 1 unusually large, 2 grew, 3 shrank, 4 muted, 5 removed
+export struct TableRow {
+    id: int,
+    cells: [string],
+    share: float,
+    depth: int,
+    expandable: bool,
+    expanded: bool,
+    icon: string,
+    icon-color: color,
+    tone: int,
+    marked: bool,
+    selected: bool,
+    // A group heading spanning the row (cleanup kinds, duplicate groups).
+    header: bool,
+    // Rows without a file system entry get no menu.
+    entry: bool,
+}
+
+component HeaderCell inherits Rectangle {
+    in property <Column> column;
+    // Every column of the table, for the menu's show/hide list.
+    in property <[Column]> all;
+    // The mark box and the name column stay in place.
+    in property <bool> fixed;
+    in property <bool> first;
+    in property <bool> last;
+    callback clicked();
+    callback action(string /* key */, string /* toggle, reset, earlier, later */);
+    preferred-width: column.width > 0 ? column.width : 6rem;
+    max-width: column.width > 0 ? column.width : 100000px;
+    height: Theme.row;
+    horizontal-stretch: column.width > 0 ? 0 : 1;
+    min-width: column.width > 0 ? column.width : 6rem;
+    accessible-role: text;
+    accessible-label: column.title;
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: Locale.tr("column-earlier");
+                enabled: !root.fixed && !root.first;
+                activated => { root.action(root.column.key, "earlier"); }
+            }
+            MenuItem {
+                title: Locale.tr("column-later");
+                enabled: !root.fixed && !root.last;
+                activated => { root.action(root.column.key, "later"); }
+            }
+            MenuSeparator {}
+            for c in root.all : MenuItem {
+                title: c.title;
+                checkable: true;
+                checked: c.visible;
+                enabled: c.kind != 2;
+                activated => { root.action(c.key, "toggle"); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: Locale.tr("columns-reset");
+                activated => { root.action("", "reset"); }
+            }
+        }
+        t := TouchArea {
+            enabled: root.column.sortable;
+            mouse-cursor: root.column.sortable ? pointer : default;
+            clicked => { root.clicked(); }
+        }
+    }
+    background: t.has-hover && column.sortable ? Theme.hover : transparent;
+    Row {
+        padding-left: Theme.s2;
+        padding-right: Theme.s2;
+        spacing: Theme.s1;
+        alignment: root.column.end ? end : start;
+        Text {
+            text: root.column.title;
+            font-size: Theme.font-sm;
+            font-weight: 600;
+            color: root.column.sort != 0 ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: root.column.end ? 0 : 1;
+            horizontal-alignment: Locale.rtl ? right : left;
+        }
+        if root.column.sort != 0 : Glyph {
+            icon: root.column.sort == 1 ? "\u{E13C}" : Icon.caret-down;
+            font-size: 0.75rem;
+            color: Theme.accent;
+        }
+    }
+}
+
+export component DataTable inherits Rectangle {
+    in property <[Column]> columns;
+    in property <[TableRow]> rows;
+    // The first text column indents by depth and shows a disclosure arrow.
+    in property <bool> tree-mode;
+    in property <bool> show-icons: true;
+    in property <bool> row-menu: true;
+    in property <bool> show-header: true;
+    in property <string> empty-text;
+    in property <string> label;
+    in-out property <int> current: -1;
+
+    callback row-clicked(int /* id */, int /* index */);
+    callback row-activated(int /* id */);
+    callback row-action(int /* id */, string /* action */);
+    callback toggle-expand(int, bool);
+    callback toggle-mark(int);
+    callback header-clicked(string);
+    callback column-action(string /* key */, string /* action */);
+
+    // Keeps the current row in view after keyboard moves or reveals.
+    public function scroll-to(index: int) {
+        if index < 0 { return; }
+        if index * Theme.row < -list.content-y {
+            list.content-y = -index * Theme.row;
+        } else if (index + 1) * Theme.row > -list.content-y + list.visible-height {
+            list.content-y = -((index + 1) * Theme.row - list.visible-height);
+        }
+    }
+
+    background: Theme.surface;
+    accessible-role: table;
+    accessible-label: label;
+
+    fs := FocusScope {
+        key-pressed(event) => {
+            if root.rows.length == 0 { return reject; }
+            if event.text == Key.DownArrow {
+                root.current = min(root.current + 1, root.rows.length - 1);
+            } else if event.text == Key.UpArrow {
+                root.current = max(root.current - 1, 0);
+            } else if event.text == Key.PageDown {
+                root.current = min(root.current + floor(list.visible-height / Theme.row), root.rows.length - 1);
+            } else if event.text == Key.PageUp {
+                root.current = max(root.current - floor(list.visible-height / Theme.row), 0);
+            } else if event.text == Key.Home {
+                root.current = 0;
+            } else if event.text == Key.End {
+                root.current = root.rows.length - 1;
+            } else if root.current >= 0 && event.text == Key.Return {
+                root.row-activated(root.rows[root.current].id);
+                return accept;
+            } else if root.current >= 0 && event.text == " " {
+                root.toggle-mark(root.rows[root.current].id);
+                return accept;
+            } else if root.current >= 0 && event.text == Key.Delete && root.row-menu {
+                root.row-action(root.rows[root.current].id, "trash");
+                return accept;
+            } else if root.tree-mode && root.current >= 0 && (event.text == Key.RightArrow || event.text == Key.LeftArrow) {
+                // Right opens in LTR; in RTL the arrows mirror.
+                root.toggle-expand(root.rows[root.current].id, (event.text == Key.RightArrow) != Locale.rtl);
+                return accept;
+            } else {
+                return reject;
+            }
+            root.scroll-to(root.current);
+            root.row-clicked(root.rows[root.current].id, root.current);
+            return accept;
+        }
+    }
+
+    // When the columns are wider than the table, right-to-left tables start
+    // scrolled to their right end, where the name column is.
+    property <length> overflow: max(0px, list.content-width - list.visible-width);
+    changed overflow => { root.align-scroll(); }
+    property <bool> rtl: Locale.rtl;
+    changed rtl => { root.align-scroll(); }
+    function align-scroll() {
+        if Locale.rtl {
+            list.content-x = -root.overflow;
+        } else if list.content-x < -root.overflow {
+            list.content-x = -root.overflow;
+        }
+    }
+
+    VerticalLayout {
+        if root.show-header : Rectangle {
+            height: Theme.row;
+            background: Theme.surface-alt;
+            clip: true;
+            // As wide as the rows and scrolled with them, so every title
+            // stays over its column.
+            Row {
+                width: max(list.visible-width, list.content-width);
+                height: parent.height;
+                x: list.content-x;
+                for c[ci] in root.columns : HeaderCell {
+                    visible: c.visible;
+                    column: c;
+                    all: root.columns;
+                    fixed: ci <= (root.tree-mode ? 0 : 1);
+                    first: ci <= (root.tree-mode ? 1 : 2);
+                    last: ci == root.columns.length - 1;
+                    clicked => { root.header-clicked(c.key); }
+                    action(key, what) => { root.column-action(key, what); }
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+        Rectangle {
+            list := ListView {
+                for item[index] in root.rows : Rectangle {
+                    height: Theme.row;
+                    property <bool> is-current: index == root.current && fs.has-focus;
+                    background: item.header ? Theme.surface-alt
+                        : item.selected ? Theme.selection
+                        : touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item.cells.length > 0 ? item.cells[root.tree-mode ? 0 : 1] : "";
+                    accessible-expandable: item.expandable;
+                    accessible-expanded: item.expanded;
+                    accessible-action-default => { root.row-activated(item.id); }
+
+                    touch := TouchArea {
+                        clicked => {
+                            root.current = index;
+                            fs.focus();
+                            root.row-clicked(item.id, index);
+                        }
+                        double-clicked => { root.row-activated(item.id); }
+                    }
+                    ContextMenuArea {
+                        enabled: root.row-menu && item.entry;
+                        Menu {
+                            MenuItem { title: Locale.tr("action-open"); activated => { root.row-action(item.id, "open"); } }
+                            MenuItem { title: Locale.tr("action-show-in-folder"); activated => { root.row-action(item.id, "reveal"); } }
+                            MenuItem { title: Locale.tr("action-copy-path"); activated => { root.row-action(item.id, "copy"); } }
+                            MenuSeparator {}
+                            MenuItem { title: Locale.tr("action-show-here"); activated => { root.row-action(item.id, "focus"); } }
+                            MenuItem { title: Locale.tr("action-scan-this"); activated => { root.row-action(item.id, "scan"); } }
+                            MenuItem {
+                                title: item.marked ? Locale.tr("action-unmark") : Locale.tr("action-mark");
+                                activated => { root.toggle-mark(item.id); }
+                            }
+                            MenuSeparator {}
+                            MenuItem { title: Locale.tr("action-trash"); activated => { root.row-action(item.id, "trash"); } }
+                        }
+                    }
+                    if is-current : Rectangle {
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                    }
+                    Row {
+                        for c[ci] in root.columns : Rectangle {
+                            visible: c.visible;
+                            preferred-width: c.width > 0 ? c.width : 6rem;
+                            min-width: c.width > 0 ? c.width : 6rem;
+                            max-width: c.width > 0 ? c.width : 100000px;
+                            height: Theme.row;
+                            horizontal-stretch: c.width > 0 ? 0 : 1;
+                            if c.kind == 2 && !item.header : Check {
+                                checked: item.marked;
+                                label: Locale.tr("col-mark");
+                                toggled => { root.toggle-mark(item.id); }
+                            }
+                            if c.kind == 1 && !item.header : Row {
+                                padding-left: Theme.s2;
+                                padding-right: Theme.s2;
+                                spacing: Theme.s2;
+                                ShareBar {
+                                    horizontal-stretch: 1;
+                                    value: item.share;
+                                    fill: item.tone == 1 ? Theme.large : Theme.bar;
+                                }
+                                Text {
+                                    width: 3.4rem;
+                                    text: ci < item.cells.length ? item.cells[ci] : "";
+                                    font-size: Theme.font-sm;
+                                    color: Theme.muted;
+                                    horizontal-alignment: Locale.rtl ? left : right;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if c.kind == 0 || (item.header && ci == 1) : Row {
+                                property <bool> lead: (root.tree-mode && ci == 0) || (!root.tree-mode && ci == 1) || item.header;
+                                padding-left: Theme.s2 + (Locale.rtl ? 0px : (lead && root.tree-mode ? item.depth * 1rem : 0px));
+                                padding-right: Theme.s2 + (Locale.rtl ? (lead && root.tree-mode ? item.depth * 1rem : 0px) : 0px);
+                                spacing: Theme.s1;
+                                alignment: c.end ? end : start;
+                                if lead && root.tree-mode : Rectangle {
+                                    width: 1.1rem;
+                                    if item.expandable : Glyph {
+                                        icon: item.expanded ? Icon.caret-down : (Locale.rtl ? Icon.caret-left : Icon.caret-right);
+                                        font-size: 0.8rem;
+                                        color: Theme.muted;
+                                    }
+                                    TouchArea {
+                                        enabled: item.expandable;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-expand(item.id, !item.expanded); }
+                                    }
+                                }
+                                if lead && root.show-icons && item.icon != "" : Glyph {
+                                    icon: item.icon;
+                                    color: item.icon-color;
+                                    font-size: 1.05rem;
+                                }
+                                Text {
+                                    text: ci < item.cells.length ? item.cells[ci] : "";
+                                    horizontal-stretch: 1;
+                                    font-size: lead ? Theme.font-md : Theme.font-sm;
+                                    font-weight: item.header ? 600 : 400;
+                                    color: item.tone == 1 && lead ? Theme.large
+                                        : item.tone == 2 && !lead ? Theme.danger
+                                        : item.tone == 3 && !lead ? Theme.success
+                                        : item.tone == 4 || item.tone == 5 ? Theme.muted
+                                        : lead ? Theme.text : Theme.muted;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: c.end != Locale.rtl ? right : left;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.rows.length == 0 && root.empty-text != "" : Text {
+                text: root.empty-text;
+                color: Theme.muted;
+                font-size: Theme.font-md;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                width: parent.width - 2 * Theme.s5;
+            }
+        }
+    }
+}

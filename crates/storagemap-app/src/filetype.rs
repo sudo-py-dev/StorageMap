@@ -1,7 +1,5 @@
 //! File categories used for treemap colours and the legend.
 
-use egui::Color32;
-
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
@@ -74,17 +72,17 @@ impl Category {
 
     /// Tile colour; chosen to stay distinguishable in light and dark themes
     /// and for the common forms of colour blindness (Okabe–Ito based).
-    pub fn color(self) -> Color32 {
+    pub fn color(self) -> [u8; 3] {
         match self {
-            Category::Video => Color32::from_rgb(213, 94, 0),
-            Category::Image => Color32::from_rgb(204, 121, 167),
-            Category::Audio => Color32::from_rgb(230, 159, 0),
-            Category::Archive => Color32::from_rgb(160, 120, 70),
-            Category::DiskImage => Color32::from_rgb(170, 70, 120),
-            Category::Document => Color32::from_rgb(0, 114, 178),
-            Category::Code => Color32::from_rgb(0, 158, 115),
-            Category::Executable => Color32::from_rgb(86, 180, 233),
-            Category::Other => Color32::from_rgb(140, 140, 150),
+            Category::Video => [213, 94, 0],
+            Category::Image => [204, 121, 167],
+            Category::Audio => [230, 159, 0],
+            Category::Archive => [160, 120, 70],
+            Category::DiskImage => [170, 70, 120],
+            Category::Document => [0, 114, 178],
+            Category::Code => [0, 158, 115],
+            Category::Executable => [86, 180, 233],
+            Category::Other => [140, 140, 150],
         }
     }
 }

@@ -1,7 +1,8 @@
-//! User preferences, persisted by eframe between runs.
+//! User preferences, saved as JSON in the app's data folder.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use storagemap_core::export::Include;
@@ -10,7 +11,10 @@ use storagemap_core::{Metric, ScanFilter};
 use crate::fmt::Unit;
 use crate::i18n::Lang;
 
-pub const STORAGE_KEY: &str = "storagemap.settings.v1";
+const SETTINGS_FILE: &str = "settings.json";
+/// A settings file larger than this is not ours; refuse it instead of
+/// reading it into memory.
+const MAX_SETTINGS_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_RECENT: usize = 5;
 pub const MAX_TREEMAP_DEPTH: u8 = 12;
 pub const DEFAULT_DUPLICATE_MIN_SIZE: u64 = 1024 * 1024;
@@ -25,22 +29,6 @@ pub enum Theme {
 
 impl Theme {
     pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
-
-    pub fn label_id(self) -> &'static str {
-        match self {
-            Theme::System => "theme-system",
-            Theme::Light => "theme-light",
-            Theme::Dark => "theme-dark",
-        }
-    }
-
-    pub fn preference(self) -> egui::ThemePreference {
-        match self {
-            Theme::System => egui::ThemePreference::System,
-            Theme::Light => egui::ThemePreference::Light,
-            Theme::Dark => egui::ThemePreference::Dark,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,7 +45,7 @@ pub struct Settings {
     pub treemap_labels: bool,
     /// Colour the names of items that take an unusually large share.
     pub highlight_large: bool,
-    pub chart_style: crate::views::chart::Style,
+    pub chart_style: crate::model::chart::Style,
     pub cross_filesystems: bool,
     pub prefer_mft: bool,
     pub recent: Vec<PathBuf>,
@@ -71,7 +59,7 @@ pub struct Settings {
     pub check_updates: bool,
     /// Unix seconds of the last update check.
     pub last_update_check: i64,
-    /// egui zoom factor (also changed with Ctrl +/-).
+    /// Interface zoom (also changed with Ctrl +/-).
     pub ui_scale: f32,
     /// The window has been sized to the monitor once.
     pub window_sized: bool,
@@ -93,7 +81,7 @@ pub struct Settings {
     /// Column order the user chose, by table id; columns not listed keep
     /// their default place after the listed ones.
     pub column_order: BTreeMap<String, Vec<String>>,
-    pub saved_searches: Vec<crate::views::search::SavedSearch>,
+    pub saved_searches: Vec<crate::model::search::SavedSearch>,
 }
 
 impl Default for Settings {
@@ -108,7 +96,7 @@ impl Default for Settings {
             treemap_files: true,
             treemap_labels: true,
             highlight_large: true,
-            chart_style: crate::views::chart::Style::Donut,
+            chart_style: crate::model::chart::Style::Donut,
             cross_filesystems: false,
             prefer_mft: true,
             recent: Vec::new(),
@@ -138,6 +126,47 @@ impl Default for Settings {
 fn default_hidden_columns() -> BTreeMap<String, Vec<String>> {
     let details = ["col-accessed", "col-created", "col-attributes", "col-owner"];
     BTreeMap::from([("details".to_owned(), details.map(str::to_owned).to_vec())])
+}
+
+/// Where settings live, if the platform has a data folder.
+pub fn settings_path() -> Option<PathBuf> {
+    crate::platform::data_dir().map(|d| d.join(SETTINGS_FILE))
+}
+
+/// Reads settings from `path`. A missing file means defaults; a file that
+/// exists but cannot be read or parsed is an error, so the caller can keep
+/// it instead of overwriting the user's preferences with defaults.
+pub fn load(path: &Path) -> std::io::Result<Settings> {
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) => return Err(e),
+    };
+    let mut text = String::new();
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "settings file is too large",
+        ));
+    }
+    serde_json::from_str(&text).map_err(std::io::Error::other)
+}
+
+/// Writes settings atomically: a temporary file next to `path`, then a
+/// rename, so a crash mid-write never leaves a half-written file.
+pub fn save(path: &Path, settings: &Settings) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let json = serde_json::to_vec_pretty(settings).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&json)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
 }
 
 impl Settings {
@@ -210,6 +239,25 @@ mod tests {
         s.toggle_column("details", "col-type");
         assert!(!s.column_hidden("details", "col-type"));
         assert_eq!(s.hidden_columns, Settings::default().hidden_columns);
+    }
+
+    #[test]
+    fn save_then_load_round_trips_and_bad_files_are_errors() {
+        let dir = std::env::temp_dir().join(format!("storagemap-settings-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        assert_eq!(load(&path).expect("missing is default").decimals, 1);
+        let s = Settings {
+            decimals: 3,
+            ..Settings::default()
+        };
+        save(&path, &s).expect("save");
+        assert_eq!(load(&path).expect("load").decimals, 3);
+        std::fs::write(&path, "{ not json").expect("write");
+        assert!(
+            load(&path).is_err(),
+            "a broken file must not become defaults"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
