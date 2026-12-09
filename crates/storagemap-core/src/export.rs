@@ -223,6 +223,18 @@ impl<'a, W: Write> Delimited<'a, W> {
         }
     }
 
+    /// A text cell. File names come from the scanned disk and are untrusted:
+    /// a spreadsheet runs a cell starting with `=`, `+`, `-`, `@`, tab or CR
+    /// as a formula (CSV injection, CWE-1236), so such text gets a leading
+    /// `'`, which spreadsheets show as plain text.
+    fn text_field(&self, s: &str) -> String {
+        if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+            self.field(&format!("'{s}"))
+        } else {
+            self.field(s)
+        }
+    }
+
     fn line(&mut self, fields: &[String]) -> io::Result<()> {
         let mut sep = [0u8; 4];
         let sep = self.separator.encode_utf8(&mut sep);
@@ -243,7 +255,7 @@ impl<W: Write> ReportWriter for Delimited<'_, W> {
         let fields: Vec<String> = values
             .iter()
             .map(|v| match v {
-                Value::Text(s) => self.field(s),
+                Value::Text(s) => self.text_field(s),
                 Value::Bytes(b) => match self.readable_size {
                     Some(readable) => self.field(&readable(*b)),
                     None => b.to_string(),
@@ -308,6 +320,40 @@ mod tests {
         let tsv = Delimited::tsv(Vec::new());
         assert_eq!(tsv.field("a,b"), "a,b");
         assert_eq!(tsv.field("a\tb"), "\"a\tb\"");
+    }
+
+    #[test]
+    fn file_names_never_become_formulas() {
+        let mut out = Vec::new();
+        {
+            let mut csv = Delimited::csv(&mut out);
+            for name in [
+                "=HYPERLINK(\"http://x\",\"a\")",
+                "+1",
+                "-2",
+                "@SUM(A1)",
+                "plain",
+            ] {
+                csv.row(&[Value::Text(name.into()), Value::Bytes(5)])
+                    .expect("row");
+            }
+            csv.finish().expect("finish");
+        }
+        let text = String::from_utf8(out).expect("utf8");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "\"'=HYPERLINK(\"\"http://x\"\",\"\"a\"\")\",5");
+        assert_eq!(lines[1], "'+1,5");
+        assert_eq!(lines[2], "'-2,5");
+        assert_eq!(lines[3], "'@SUM(A1),5");
+        assert_eq!(lines[4], "plain,5");
+        // A tab-led name is neutralised and quoted in tab-separated output.
+        let mut tsv_out = Vec::new();
+        {
+            let mut tsv = Delimited::tsv(&mut tsv_out);
+            tsv.row(&[Value::Text("\t=1".into())]).expect("row");
+            tsv.finish().expect("finish");
+        }
+        assert_eq!(String::from_utf8(tsv_out).expect("utf8"), "\"'\t=1\"\n");
     }
 
     #[test]
