@@ -107,7 +107,7 @@ pub fn live(tree: &Tree, g: &DuplicateGroup) -> Vec<NodeId> {
 /// Groups flattened into rows, skipping groups with fewer than two copies left.
 pub fn rows(tree: &Tree, groups: &[DuplicateGroup]) -> (Vec<Row>, u64) {
     let mut out = Vec::new();
-    let mut wasted = 0;
+    let mut wasted: u64 = 0;
     for (index, g) in groups.iter().enumerate() {
         let files = live(tree, g);
         if files.len() < 2 {
