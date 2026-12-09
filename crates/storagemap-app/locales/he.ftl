@@ -175,6 +175,11 @@ col-share = חלק
 start-title = לאן נעלם המקום שלי?
 start-subtitle = בחרו כונן או תיקייה למיפוי.
 start-drives = כוננים
+start-discovering-drives = מחפש כוננים…
+start-no-drives = לא נמצאו כוננים. עדיין אפשר לסרוק תיקייה.
+scan-stopping = עוצר את הסריקה של { $path }…
+snapshot-opening = פותח סריקה שמורה…
+snapshot-open-failed = לא ניתן לפתוח את הסריקה השמורה: { $error }
 start-recent = תיקיות אחרונות
 volume-free = { $free } פנויים מתוך { $total }
 volume-fixed = דיסק מקומי
@@ -185,7 +190,7 @@ volume-ram = דיסק RAM
 volume-unknown = אמצעי אחסון
 
 ## Scanning
-scan-progress = סורק… { $files } קבצים ב־{ $dirs } תיקיות · { $size }
+scan-progress = סורק… { $files } קבצים ב־{ $dirs } תיקיות · { $size } · { $path }
 tab-new = סריקת תיקייה נוספת
 tab-close = סגירה
 action-close = סגירה

@@ -181,6 +181,11 @@ col-share = الحصة
 start-title = أين ذهبت مساحتي؟
 start-subtitle = اختر قرصًا أو مجلدًا لرسم خريطته.
 start-drives = الأقراص
+start-discovering-drives = جارٍ البحث عن الأقراص…
+start-no-drives = لم يُعثر على أقراص. لا يزال بإمكانك فحص مجلد.
+scan-stopping = جارٍ إيقاف فحص { $path }…
+snapshot-opening = جارٍ فتح الفحص المحفوظ…
+snapshot-open-failed = تعذّر فتح الفحص المحفوظ: { $error }
 start-recent = المجلدات الأخيرة
 volume-free = { $free } متاحة من { $total }
 volume-fixed = قرص محلي
@@ -191,7 +196,7 @@ volume-ram = قرص RAM
 volume-unknown = وحدة تخزين
 
 ## Scanning
-scan-progress = جارٍ الفحص… { $files } ملف في { $dirs } مجلد · { $size }
+scan-progress = جارٍ الفحص… { $files } ملف في { $dirs } مجلد · { $size } · { $path }
 tab-new = فحص مجلد آخر
 tab-close = إغلاق
 action-close = إغلاق

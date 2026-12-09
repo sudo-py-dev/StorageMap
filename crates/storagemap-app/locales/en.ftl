@@ -175,6 +175,11 @@ col-share = Share
 start-title = Where did my space go?
 start-subtitle = Pick a drive or a folder to map.
 start-drives = Drives
+start-discovering-drives = Looking for drives…
+start-no-drives = No drives found. You can still scan a folder.
+scan-stopping = Stopping scan of { $path }…
+snapshot-opening = Opening saved scan…
+snapshot-open-failed = Cannot open saved scan: { $error }
 start-recent = Recent folders
 volume-free = { $free } free of { $total }
 volume-fixed = Local disk
@@ -185,7 +190,7 @@ volume-ram = RAM disk
 volume-unknown = Volume
 
 ## Scanning
-scan-progress = Scanning… { $files } files in { $dirs } folders · { $size }
+scan-progress = Scanning… { $files } files in { $dirs } folders · { $size } · { $path }
 tab-new = Scan another folder
 tab-close = Close
 action-close = Close

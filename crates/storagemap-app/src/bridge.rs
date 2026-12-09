@@ -234,7 +234,7 @@ pub fn install(ui: &AppWindow, app: App, settings_path: Option<PathBuf>) -> Rc<R
     timer.start(TimerMode::Repeated, BUSY_REFRESH, move || {
         if let Some(bridge) = weak.upgrade()
             && let Ok(mut b) = bridge.try_borrow_mut()
-            && b.app.busy()
+            && (b.app.busy() || b.app.volume_refresh_due())
         {
             b.app.tick();
             b.present();
@@ -1064,6 +1064,7 @@ impl Bridge {
             })
             .collect();
         s.set_volumes(model(volumes));
+        s.set_discovering_volumes(self.app.discovering_volumes());
         let recent: Vec<Recent> = self
             .app
             .settings
@@ -1316,7 +1317,6 @@ impl Bridge {
         let Some(scan) = &self.app.scan else {
             s.set_status("".into());
             s.set_status_end("".into());
-            s.set_progress_text("".into());
             s.set_disk_used(-1.0);
             return;
         };
@@ -1325,18 +1325,7 @@ impl Bridge {
         if let Some(taken) = scan.saved_at {
             parts.push(i.ta("saved-scan-from", &[("date", fmt::date_time(taken).into())]));
             parts.push(i.t("saved-read-only"));
-        } else if scan.scanning
-            && let Some(job) = &self.app.job
-        {
-            let snap = job.progress.snapshot();
-            parts.push(i.ta(
-                "scan-progress",
-                &[
-                    ("files", fmt::count(snap.files).into()),
-                    ("dirs", fmt::count(snap.dirs).into()),
-                    ("size", f.size(snap.bytes).into()),
-                ],
-            ));
+        } else if scan.scanning {
             parts.push(i.t("scan-live-hint"));
         } else {
             parts.push(i.ta(
@@ -1364,17 +1353,7 @@ impl Bridge {
                 ));
             }
         }
-        let status = parts.join(" · ");
-        // The scan banner shows the same line while the scan runs.
-        s.set_progress_text(
-            if scan.scanning {
-                status.clone()
-            } else {
-                String::new()
-            }
-            .into(),
-        );
-        s.set_status(status.into());
+        s.set_status(parts.join(" · ").into());
         let volume = self
             .app
             .volumes
@@ -1559,8 +1538,31 @@ impl Bridge {
             -1
         });
         s.set_scanning(self.app.job.is_some());
+        let progress = self.app.job.as_ref().map(|job| {
+            let f = self.fmt();
+            let snap = job.progress.snapshot();
+            let path = job.root.display().to_string();
+            let stopping = job.progress.is_cancelled();
+            let text = f.i.ta(
+                if stopping {
+                    "scan-stopping"
+                } else {
+                    "scan-progress"
+                },
+                &[
+                    ("path", path.into()),
+                    ("files", fmt::count(snap.files).into()),
+                    ("dirs", fmt::count(snap.dirs).into()),
+                    ("size", f.size(snap.bytes).into()),
+                ],
+            );
+            (stopping, text)
+        });
+        let (stopping, text) = progress.unwrap_or_default();
+        s.set_scan_stopping(stopping);
+        s.set_progress_text(text.into());
+        s.set_opening_snapshot(self.app.opening_snapshot());
         s.set_busy(self.app.busy());
-        s.set_progress(-1.0);
         s.set_screen(i32::from(self.app.scan.is_some()));
         s.set_page_titles(strings(
             PAGES
@@ -2217,6 +2219,7 @@ fn dropped_folder(data: &slint::DataTransfer) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::Model;
     use std::time::{Duration, Instant};
 
     /// Builds the real window headless, scans a small folder and shows
@@ -2261,11 +2264,26 @@ mod tests {
 
         let ui = AppWindow::new().expect("window");
         let app = App::new(
-            settings::Settings::default(),
+            settings::Settings {
+                auto_snapshot: false,
+                check_updates: false,
+                ..settings::Settings::default()
+            },
             Some(dir.clone()),
             Waker::new(|| {}),
         );
         let bridge = install(&ui, app, None);
+        let s = ui.global::<S>();
+        assert_eq!(
+            s.get_screen(),
+            0,
+            "home stays visible until scan results arrive"
+        );
+        assert!(s.get_scanning());
+        assert!(
+            !s.get_progress_text().is_empty(),
+            "progress is visible before the first result"
+        );
         let start = Instant::now();
         loop {
             let mut b = bridge.borrow_mut();
@@ -2281,12 +2299,11 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        let s = ui.global::<S>();
         assert_eq!(s.get_screen(), 1, "the scan is shown");
         ui.window().set_size(slint::PhysicalSize::new(1280, 800));
         s.invoke_treemap_resized(800, 500, 1.0);
 
-        // Through the same callback a click uses. 1 English, 2 Hebrew;
+        // Through the same callback a click uses. 1 English, 2 Hebrew, 3 Arabic;
         // theme 1 light, 2 dark.
         let act = |verb: &str, id: i32| s.invoke_act(verb.into(), id, "".into());
         let show = |b: &Rc<RefCell<Bridge>>| {
@@ -2294,17 +2311,13 @@ mod tests {
             b.app.tick();
             b.present();
         };
-        for (lang, theme) in [(1, 1), (2, 1), (1, 2)] {
-            let tag = format!(
-                "{}-{}",
-                if lang == 2 { "he" } else { "en" },
-                if theme == 2 { "dark" } else { "light" }
-            );
+        for (lang, theme, language) in [(1, 1, "en"), (2, 1, "he"), (3, 2, "ar"), (1, 2, "en")] {
+            let tag = format!("{}-{}", language, if theme == 2 { "dark" } else { "light" });
             act("set-language", lang);
             act("set-theme", theme);
             assert_eq!(
                 ui.global::<Locale>().get_rtl(),
-                lang == 2,
+                lang != 1,
                 "direction for {lang}"
             );
             for page in 0..10 {
@@ -2324,9 +2337,12 @@ mod tests {
             act("dialog-cancel", 0);
             act("home", 0);
             show(&bridge);
+            assert_eq!(s.get_screen(), 0);
+            assert_eq!(s.get_tabs().row_count(), 1, "home keeps the only scan tab");
             preview(&ui, &format!("{tag}-start"));
             act("tab", 0);
             show(&bridge);
+            assert_eq!(s.get_screen(), 1, "the parked scan can be reopened");
         }
 
         // Shortcuts are bound on the window, not on a menu bar.
@@ -2351,6 +2367,38 @@ mod tests {
         act("settings", 0);
         preview(&ui, "en-dark-about");
         act("dialog-cancel", 0);
+
+        let snapshot_file = {
+            let b = bridge.borrow();
+            let scan = b.app.scan.as_ref().expect("live scan");
+            storagemap_core::snapshot::Snapshot::capture(&scan.tree, 42, 0)
+                .save(&dir)
+                .expect("save fixture snapshot")
+        };
+        for (path, saved) in [(snapshot_file, true), (dir.join("missing.smap"), false)] {
+            {
+                let mut b = bridge.borrow_mut();
+                b.app.apply(Action::OpenSnapshot(path));
+                b.present();
+                assert!(
+                    s.get_opening_snapshot(),
+                    "loading is presented before polling"
+                );
+            }
+            let start = Instant::now();
+            while s.get_opening_snapshot() {
+                show(&bridge);
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "load did not finish"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let b = bridge.borrow();
+            assert_eq!(b.app.tab_count(), 2, "failed opens add no tab");
+            assert_eq!(b.app.scan.as_ref().and_then(|v| v.saved_at), Some(42));
+            assert_eq!(b.app.toast.as_ref().is_some_and(|t| t.is_error), !saved);
+        }
         drop(bridge);
         let _ = std::fs::remove_dir_all(&dir);
     }
