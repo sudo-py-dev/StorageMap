@@ -91,33 +91,22 @@ component Header inherits Row {
         alignment: center;
         spacing: 2px;
         Label {
-            text: S.screen == 1 && S.crumbs.length > 0 ? S.crumbs[S.crumbs.length - 1].name : Locale.tr("start-title");
+            text: S.screen == 1 && S.crumbs.length > 0 ? S.crumbs[S.crumbs.length - 1].name : "StorageMap";
             font-size: Theme.font-xxl;
             font-weight: 700;
             accessible-role: text;
         }
-        Muted {
-            text: S.screen == 1 ? S.status : Locale.tr("start-subtitle");
+        if S.screen == 1 : Muted {
+            text: S.status;
             font-size: Theme.font-md;
         }
     }
-    Button {
+    if S.screen == 1 : Button {
         kind: 1;
         icon: Icon.folder-open;
-        text: S.screen == 0 ? Locale.tr("action-scan-folder") : Locale.tr("action-scan");
+        text: Locale.tr("action-scan");
         tip: Locale.tr("action-scan-folder") + "  (Ctrl+O)";
         clicked => { S.act("pick-folder", 0, ""); }
-    }
-    if S.screen == 0 : Button {
-        icon: Icon.snapshot;
-        text: Locale.tr("action-open-snapshot");
-        clicked => { S.act("open-snapshot", 0, ""); }
-    }
-    if S.screen == 1 && S.scanning : Button {
-        icon: Icon.stop;
-        text: Locale.tr("action-stop");
-        tip: Locale.tr("action-stop") + "  (Esc)";
-        clicked => { S.act("stop", 0, ""); }
     }
     if S.screen == 1 && !S.scanning : IconButton {
         icon: Icon.rescan;
@@ -226,7 +215,7 @@ component StatusBar inherits Row {
     spacing: Theme.s3;
     height: 1.6rem;
     Text {
-        text: S.screen == 1 ? "" : S.status;
+        text: S.opening-snapshot ? Locale.tr("snapshot-opening") : "";
         font-size: Theme.font-sm;
         color: Theme.muted;
         vertical-alignment: center;
@@ -341,7 +330,7 @@ export component AppWindow inherits Window {
                 spacing: Theme.s3;
                 if S.update-state > 0 : UpdateBanner {}
                 Header { quit => { root.close-requested(); } }
-                if S.tabs.length > 1 : ScanTabs {}
+                if S.tabs.length > 1 || (S.screen == 0 && S.tabs.length > 0) : ScanTabs {}
                 if S.screen == 0 : StartPage { vertical-stretch: 1; }
                 if S.screen == 1 : ScanPage { vertical-stretch: 1; }
                 StatusBar {}

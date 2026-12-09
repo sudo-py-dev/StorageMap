@@ -69,14 +69,16 @@ export global S {
     in property <bool> elevated;
     in property <bool> windows;
     in property <[Volume]> volumes;
+    in property <bool> discovering-volumes;
+    in property <bool> opening-snapshot;
     in property <[Recent]> recent;
 
     // Scan tabs and the running scan.
     in property <[ScanTab]> tabs;
     in property <int> active-tab;
     in property <bool> scanning;
+    in property <bool> scan-stopping;
     in property <bool> busy;
-    in property <float> progress: -1;
     in property <string> progress-text;
     in property <bool> saved-view;
     in property <string> saved-banner;

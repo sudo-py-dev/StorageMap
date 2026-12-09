@@ -16,7 +16,7 @@ use crate::platform;
 use crate::scan_job::{Poll, ScanJob};
 use crate::settings::Settings;
 use crate::tabs::Tabs;
-use crate::wake::Waker;
+use crate::wake::{Task, Waker};
 
 pub const TOAST_TIME: Duration = Duration::from_secs(4);
 const VOLUME_REFRESH: Duration = Duration::from_secs(5);
@@ -149,7 +149,9 @@ pub struct App {
     pub settings: Settings,
     pub i18n: I18n,
     pub volumes: Vec<volumes::Volume>,
-    volumes_at: Instant,
+    volumes_at: Option<Instant>,
+    volume_task: Option<Task<Vec<volumes::Volume>>>,
+    snapshot_task: Option<Task<ScanView>>,
     pub job: Option<ScanJob>,
     /// The scan tab being shown, if any.
     pub scan: Option<ScanView>,
@@ -193,8 +195,10 @@ impl App {
         let mut app = App {
             i18n: I18n::new(settings.effective_lang()),
             settings,
-            volumes: volumes::list(),
-            volumes_at: Instant::now(),
+            volumes: Vec::new(),
+            volumes_at: None,
+            volume_task: None,
+            snapshot_task: None,
             job: None,
             scan: None,
             parked: Vec::new(),
@@ -270,7 +274,7 @@ impl App {
                             }
                             None => ScanView::new(result),
                         };
-                        self.attach_history(&mut view);
+                        Self::attach_history(&mut view);
                         if self.settings.auto_snapshot && !view.cancelled {
                             self.writers.retain(|w| !w.is_finished());
                             self.writers.extend(save_snapshot_in_background(&view));
@@ -388,7 +392,6 @@ impl App {
             Action::Home => {
                 // Open tabs stay; the start screen picks the next folder.
                 self.tabs().park();
-                self.volumes = volumes::list();
             }
             Action::SwitchTab(index) => self.tabs().switch(index),
             Action::ToggleMark(id) => self.with_scan(|s| {
@@ -501,6 +504,9 @@ impl App {
             Action::CompareWith(file) => self.compare_with(&file),
             Action::OpenSnapshot(file) => self.open_snapshot(&file),
             Action::BrowseOpenSnapshot => {
+                if self.opening_snapshot() {
+                    return;
+                }
                 let mut dialog = rfd::FileDialog::new()
                     .set_title(self.i18n.logical("action-open-snapshot"))
                     .add_filter("StorageMap snapshot", &["smap"]);
@@ -579,7 +585,7 @@ impl App {
     }
 
     fn start_scan(&mut self, path: PathBuf) {
-        if let Some(job) = &self.job {
+        if let Some(job) = self.job.take() {
             job.cancel();
         }
         // A replaced scan's tab keeps what it found so far.
@@ -976,7 +982,7 @@ impl App {
 
     /// Lists earlier snapshots of the scanned folder and compares with the
     /// newest, so "what changed since last time" is ready immediately.
-    fn attach_history(&self, view: &mut ScanView) {
+    fn attach_history(view: &mut ScanView) {
         let Some(dir) = platform::snapshot_dir() else {
             return;
         };
@@ -1017,26 +1023,47 @@ impl App {
     /// Shows a saved scan in its own read-only tab, compared with the
     /// snapshot before it when there is one.
     fn open_snapshot(&mut self, file: &std::path::Path) {
-        let snap = match Snapshot::load(file) {
-            Ok(snap) => snap,
-            Err(e) => {
-                let text = self
-                    .i18n
-                    .ta("compare-failed", &[("error", e.to_string().into())]);
-                self.notify(text, true);
-                return;
+        if self.opening_snapshot() {
+            return;
+        }
+        let file = file.to_path_buf();
+        match Task::start("storagemap-open-snapshot", self.waker.clone(), move || {
+            let snap = Snapshot::load(&file).map_err(|err| err.to_string())?;
+            let mut view = ScanView::new(storagemap_core::ScanResult {
+                tree: snap.to_tree(),
+                backend: storagemap_core::Backend::Portable,
+                elapsed: Duration::ZERO,
+                errors: 0,
+                cancelled: false,
+            });
+            view.saved_at = Some(snap.taken_at);
+            Self::attach_history(&mut view);
+            Ok(view)
+        }) {
+            Ok(task) => self.snapshot_task = Some(task),
+            Err(err) => self.snapshot_open_failed(err.to_string()),
+        }
+    }
+
+    pub fn opening_snapshot(&self) -> bool {
+        self.snapshot_task.is_some()
+    }
+
+    fn snapshot_open_failed(&mut self, error: String) {
+        let text = self
+            .i18n
+            .ta("snapshot-open-failed", &[("error", error.into())]);
+        self.notify(text, true);
+    }
+
+    fn poll_open_snapshot(&mut self) {
+        if let Some(result) = self.snapshot_task.as_ref().and_then(Task::poll) {
+            self.snapshot_task = None;
+            match result {
+                Ok(view) => self.open_tab(view),
+                Err(error) => self.snapshot_open_failed(error),
             }
-        };
-        let mut view = ScanView::new(storagemap_core::ScanResult {
-            tree: snap.to_tree(),
-            backend: storagemap_core::Backend::Portable,
-            elapsed: std::time::Duration::ZERO,
-            errors: 0,
-            cancelled: false,
-        });
-        view.saved_at = Some(snap.taken_at);
-        self.attach_history(&mut view);
-        self.open_tab(view);
+        }
     }
 
     fn compare_with(&mut self, file: &std::path::Path) {
@@ -1137,16 +1164,45 @@ impl App {
     }
 
     fn refresh_volumes(&mut self) {
-        if self.scan.is_none() && self.job.is_none() && self.volumes_at.elapsed() > VOLUME_REFRESH {
-            self.volumes = volumes::list();
-            self.volumes_at = Instant::now();
+        if let Some(result) = self.volume_task.as_ref().and_then(Task::poll) {
+            self.volume_task = None;
+            self.volumes_at = Some(Instant::now());
+            match result {
+                Ok(volumes) => self.volumes = volumes,
+                Err(error) => tracing::warn!(%error, "cannot discover drives"),
+            }
         }
+        if self.volume_refresh_due() {
+            match Task::start("storagemap-volumes", self.waker.clone(), || {
+                Ok(volumes::list())
+            }) {
+                Ok(task) => self.volume_task = Some(task),
+                Err(error) => {
+                    self.volumes_at = Some(Instant::now());
+                    tracing::warn!(%error, "cannot start drive discovery");
+                }
+            }
+        }
+    }
+
+    pub fn volume_refresh_due(&self) -> bool {
+        self.scan.is_none()
+            && self.job.is_none()
+            && self.volume_task.is_none()
+            && self
+                .volumes_at
+                .is_none_or(|at| at.elapsed() >= VOLUME_REFRESH)
+    }
+
+    pub fn discovering_volumes(&self) -> bool {
+        self.volumes_at.is_none() && self.volume_task.is_some()
     }
 
     /// Picks up background results and applies queued actions. Called by
     /// the UI after every user action, on wake-ups and while busy.
     pub fn tick(&mut self) {
         self.poll_job();
+        self.poll_open_snapshot();
         self.refresh_volumes();
         if self.toast.as_ref().is_some_and(Toast::expired) {
             self.toast = None;
@@ -1199,6 +1255,8 @@ impl App {
     /// (progress to show, results to pick up).
     pub fn busy(&self) -> bool {
         self.job.is_some()
+            || self.opening_snapshot()
+            || self.volume_task.is_some()
             || self.bulk.is_some()
             || self.emptying.is_some()
             || self.toast.is_some()

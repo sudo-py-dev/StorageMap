@@ -60,15 +60,73 @@ component VolumeCard inherits Card {
     }
 }
 
+// The scan's progress while it runs: shown above the views.
+component ScanProgress inherits Rectangle {
+    background: Theme.surface;
+    height: self.preferred-height;
+    VerticalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        spacing: Theme.s2;
+        Row {
+            spacing: Theme.s2;
+            Glyph { icon: Icon.hourglass; color: Theme.accent; }
+            Label { text: S.progress-text; horizontal-stretch: 1; font-size: Theme.font-sm; }
+            Button {
+                icon: Icon.stop;
+                text: Locale.tr("action-stop");
+                tip: Locale.tr("action-stop") + "  (Esc)";
+                enabled: !S.scan-stopping;
+                clicked => { S.act("stop", 0, ""); }
+            }
+        }
+        ProgressBar { value: -1; }
+    }
+}
+
 // What can be mapped: drives, recent folders, and (on Windows) the
-// faster administrator scan. The page header carries the main actions.
+// faster administrator scan.
 export component StartPage inherits Rectangle {
     ScrollView {
         VerticalLayout {
             alignment: start;
             padding-top: Theme.s2;
             padding-bottom: Theme.s4;
-            spacing: Theme.s2;
+            spacing: Theme.s3;
+            Card {
+                background: @linear-gradient(115deg, Theme.accent-soft, Theme.surface 75%);
+                VerticalLayout {
+                    padding: Theme.s5;
+                    spacing: Theme.s3;
+                    Heading { text: Locale.tr("start-title"); font-size: Theme.font-xxl; }
+                    Muted { text: Locale.tr("start-subtitle"); font-size: Theme.font-md; }
+                    FlexboxLayout {
+                        flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                        flex-wrap: wrap;
+                        spacing: Theme.s2;
+                        Button {
+                            kind: 1;
+                            icon: Icon.folder-open;
+                            text: Locale.tr("action-scan-folder");
+                            tip: Locale.tr("action-scan-folder") + "  (Ctrl+O)";
+                            clicked => { S.act("pick-folder", 0, ""); }
+                        }
+                        Button {
+                            icon: Icon.snapshot;
+                            text: Locale.tr("action-open-snapshot");
+                            enabled: !S.opening-snapshot;
+                            clicked => { S.act("open-snapshot", 0, ""); }
+                        }
+                    }
+                    Muted { text: Locale.tr("start-drop-hint"); }
+                }
+            }
+            if S.scanning : Card {
+                clip: true;
+                VerticalLayout { ScanProgress {} }
+            }
             if S.windows && !S.elevated : ListCard {
                 SettingRow {
                     icon: Icon.lightning;
@@ -83,6 +141,9 @@ export component StartPage inherits Rectangle {
             }
             if S.windows && !S.elevated : Rectangle { height: Theme.s3; }
             SectionTitle { text: Locale.tr("start-drives"); }
+            if S.volumes.length == 0 : Muted {
+                text: Locale.tr(S.discovering-volumes ? "start-discovering-drives" : "start-no-drives");
+            }
             FlexboxLayout {
                 flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
                 flex-wrap: wrap;
@@ -112,30 +173,6 @@ export component StartPage inherits Rectangle {
                 }
             }
         }
-    }
-}
-
-// The scan's progress while it runs: shown above the views.
-component ScanProgress inherits Rectangle {
-    background: Theme.surface;
-    height: self.preferred-height;
-    VerticalLayout {
-        padding-left: Theme.s3;
-        padding-right: Theme.s3;
-        padding-top: Theme.s2;
-        padding-bottom: Theme.s2;
-        spacing: Theme.s2;
-        Row {
-            spacing: Theme.s2;
-            Glyph { icon: Icon.hourglass; color: Theme.accent; }
-            Label { text: S.progress-text; horizontal-stretch: 1; font-size: Theme.font-sm; }
-            Button {
-                icon: Icon.stop;
-                text: Locale.tr("action-stop");
-                clicked => { S.act("stop", 0, ""); }
-            }
-        }
-        ProgressBar { value: S.progress; }
     }
 }
 
