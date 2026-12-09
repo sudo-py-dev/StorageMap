@@ -430,28 +430,28 @@ impl Updater {
         matches!(self, Updater::Checking(_) | Updater::Downloading { .. })
     }
 
-    pub fn start_check(&mut self, ctx: &egui::Context) {
+    pub fn start_check(&mut self, waker: &crate::wake::Waker) {
         if self.is_busy() {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        let ctx = ctx.clone();
+        let waker = waker.clone();
         spawn("storagemap-update-check", move || {
             let _ = tx.send(check(Method::current()).map_err(|e| e.to_string()));
-            ctx.request_repaint();
+            waker.wake();
         });
         *self = Updater::Checking(rx);
     }
 
     /// Downloads, verifies and installs the available release.
-    pub fn start_install(&mut self, ctx: &egui::Context) {
+    pub fn start_install(&mut self, waker: &crate::wake::Waker) {
         let Updater::Available(release) = self else {
             return;
         };
         let release = release.clone();
         let progress = Arc::new(DownloadProgress::default());
         let (tx, rx) = mpsc::channel();
-        let (thread_progress, ctx) = (Arc::clone(&progress), ctx.clone());
+        let (thread_progress, waker) = (Arc::clone(&progress), waker.clone());
         spawn("storagemap-update-install", move || {
             let method = Method::current();
             let result = if release.installable() {
@@ -460,7 +460,7 @@ impl Updater {
                 install(Path::new(""), Method::Manual)
             };
             let _ = tx.send(result.map_err(|e| e.to_string()));
-            ctx.request_repaint();
+            waker.wake();
         });
         *self = Updater::Downloading { progress, rx };
     }

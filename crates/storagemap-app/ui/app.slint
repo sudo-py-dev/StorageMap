@@ -1,0 +1,377 @@
+// The main window: page header with the main actions, scan tabs, the
+// start screen or the scan workspace, the status line, dialogs, messages
+// and tooltips. Every menu command lives in the header's "More" menu, and
+// its keyboard shortcuts are bound on the window.
+
+import { Palette } from "std-widgets.slint";
+import { Theme, Locale, Icon } from "theme.slint";
+import { Row, Spacer, Label, Muted, Glyph, Button, IconButton, ShareBar, ProgressBar, Divider, Tip } from "widgets.slint";
+import { S, Volume, Recent, ScanTab, Crumb, Swatch, TileLabel, Slice, Shortcut } from "state.slint";
+import { Column, TableRow } from "table.slint";
+import { StartPage, ScanPage } from "pages.slint";
+import { Dialogs, SettingsPage } from "dialogs.slint";
+
+export { S, Locale, Theme, Volume, Recent, ScanTab, Crumb, Swatch, TileLabel, Slice, Shortcut, Column, TableRow }
+
+// Everything the old menu bar offered, in one menu.
+component MoreButton inherits IconButton {
+    icon: Icon.more;
+    tip: Locale.tr("action-more");
+    callback quit();
+    clicked => { more-menu.show({ x: Locale.rtl ? 0px : self.width - 260px, y: self.height + 4px }); }
+    more-menu := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem { title: Locale.tr("action-scan-folder"); activated => { S.act("pick-folder", 0, ""); } }
+            MenuItem { title: Locale.tr("action-open-snapshot"); activated => { S.act("open-snapshot", 0, ""); } }
+            MenuItem { title: Locale.tr("action-save-snapshot"); enabled: S.screen == 1; activated => { S.act("save-snapshot", 0, ""); } }
+            MenuItem { title: Locale.tr("action-export-csv"); enabled: S.screen == 1; activated => { S.act("export", 0, ""); } }
+            MenuItem { title: Locale.tr("tab-close"); enabled: S.screen == 1; activated => { S.act("close-tab", S.active-tab, ""); } }
+            MenuSeparator {}
+            Menu {
+                title: Locale.tr("menu-view");
+                for title[i] in S.page-titles : MenuItem {
+                    title: title;
+                    checkable: true;
+                    checked: S.page == i;
+                    enabled: S.screen == 1;
+                    activated => { S.act("page", i, ""); }
+                }
+                MenuSeparator {}
+                MenuItem { title: Locale.tr("action-up"); enabled: S.can-up; activated => { S.act("up", 0, ""); } }
+                MenuItem { title: Locale.tr("action-collapse-all"); enabled: S.screen == 1; activated => { S.act("collapse-all", 0, ""); } }
+                MenuSeparator {}
+                MenuItem { title: Locale.tr("action-zoom-in"); activated => { S.act("zoom", 1, ""); } }
+                MenuItem { title: Locale.tr("action-zoom-out"); activated => { S.act("zoom", -1, ""); } }
+                MenuItem { title: Locale.tr("action-zoom-reset"); activated => { S.act("zoom", 0, ""); } }
+            }
+            Menu {
+                title: Locale.tr("menu-language");
+                for name[i] in S.languages : MenuItem {
+                    title: name;
+                    checkable: true;
+                    checked: S.language == i;
+                    activated => { S.act("set-language", i, ""); }
+                }
+            }
+            MenuSeparator {}
+            MenuItem { title: Locale.tr("settings-shortcuts"); activated => { S.settings-section = 5; S.act("settings", 0, ""); } }
+            MenuItem { title: Locale.tr("update-check-now"); activated => { S.act("update-check", 0, ""); } }
+            if S.windows && !S.elevated : MenuItem { title: Locale.tr("action-run-as-admin"); activated => { S.act("run-as-admin", 0, ""); } }
+            MenuItem { title: Locale.tr("about-report"); activated => { S.act("open-issues", 0, ""); } }
+            MenuItem { title: Locale.tr("settings-about"); activated => { S.settings-section = 6; S.act("settings", 0, ""); } }
+            MenuSeparator {}
+            MenuItem { title: Locale.tr("action-quit"); activated => { root.quit(); } }
+        }
+    }
+}
+
+// The page header: where you are on the start side, the main actions on
+// the end side, like the author's other apps.
+component Header inherits Row {
+    callback quit();
+    spacing: Theme.s3;
+    min-height: 3rem;
+    if S.screen == 0 : Image {
+        source: @image-url("../../../assets/icon/storagemap-128.png");
+        width: 2.6rem;
+        height: 2.6rem;
+        accessible-role: none;
+    }
+    if S.screen == 1 : IconButton {
+        icon: Locale.rtl ? Icon.caret-right : Icon.caret-left;
+        tip: Locale.tr("action-home");
+        clicked => { S.act("home", 0, ""); }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        // Give the actions their natural width before the title.
+        preferred-width: 0px;
+        alignment: center;
+        spacing: 2px;
+        Label {
+            text: S.screen == 1 && S.crumbs.length > 0 ? S.crumbs[S.crumbs.length - 1].name : "StorageMap";
+            font-size: Theme.font-xxl;
+            font-weight: 700;
+            accessible-role: text;
+        }
+        if S.screen == 1 : Muted {
+            text: S.status;
+            font-size: Theme.font-md;
+        }
+    }
+    if S.screen == 1 : Button {
+        kind: 1;
+        icon: Icon.folder-open;
+        text: Locale.tr("action-scan");
+        tip: Locale.tr("action-scan-folder") + "  (Ctrl+O)";
+        clicked => { S.act("pick-folder", 0, ""); }
+    }
+    if S.screen == 1 && !S.scanning : IconButton {
+        icon: Icon.rescan;
+        tip: Locale.tr("action-rescan") + "  (F5)";
+        enabled: !S.saved-view;
+        clicked => { S.act("rescan", 0, ""); }
+    }
+    if S.screen == 1 : IconButton {
+        icon: Icon.search;
+        tip: Locale.tr("tab-search") + "  (Ctrl+F)";
+        checked: S.page == 9;
+        clicked => { S.act("page", 9, ""); }
+    }
+    if S.screen == 1 : IconButton {
+        icon: Icon.export;
+        tip: Locale.tr("action-export-csv") + "  (Ctrl+E)";
+        clicked => { S.act("export", 0, ""); }
+    }
+    MoreButton { quit => { root.quit(); } }
+    IconButton {
+        icon: Icon.gear;
+        tip: Locale.tr("menu-settings") + "  (Ctrl+,)";
+        clicked => { S.act("settings", 0, ""); }
+    }
+}
+
+// Open scans, as pills under the header.
+component ScanTabs inherits Row {
+    spacing: Theme.s2;
+    alignment: start;
+    for st[i] in S.tabs : Rectangle {
+        property <bool> active: i == S.active-tab;
+        height: 2.3rem;
+        width: min(tab-row.preferred-width, 16rem);
+        border-radius: Theme.radius;
+        background: active ? Theme.surface : tt.has-hover ? Theme.surface-alt : transparent;
+        border-width: active ? 1px : 0px;
+        border-color: Theme.border;
+        animate background { duration: Theme.fast; }
+        accessible-role: tab;
+        accessible-label: st.title;
+        accessible-checked: active;
+        accessible-action-default => { S.act("tab", i, ""); }
+        tt := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { S.act("tab", i, ""); }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up { S.act("close-tab", i, ""); }
+            }
+        }
+        tab-row := Row {
+            padding-left: Theme.s3;
+            padding-right: Theme.s1;
+            spacing: Theme.s2;
+            Glyph {
+                icon: st.scanning ? Icon.hourglass : st.saved ? Icon.snapshot : Icon.folder;
+                font-size: 1.1rem;
+                color: active ? Theme.accent : Theme.muted;
+            }
+            Text {
+                text: st.title;
+                font-size: Theme.font-sm;
+                font-weight: active ? 600 : 500;
+                color: active ? Theme.text : Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: 1.6rem;
+                height: 1.6rem;
+                border-radius: Theme.radius-sm;
+                background: xt.has-hover ? Theme.pressed : transparent;
+                accessible-role: button;
+                accessible-label: Locale.tr("tab-close");
+                accessible-action-default => { S.act("close-tab", i, ""); }
+                xt := TouchArea { mouse-cursor: pointer; clicked => { S.act("close-tab", i, ""); } }
+                Glyph { icon: Icon.close; font-size: 0.95rem; }
+            }
+        }
+    }
+}
+
+component UpdateBanner inherits Rectangle {
+    height: self.preferred-height;
+    border-radius: Theme.radius-lg;
+    background: S.update-state == 4 ? Theme.danger-soft : Theme.accent-soft;
+    Row {
+        padding-left: Theme.s3;
+        padding-right: Theme.s2;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        spacing: Theme.s3;
+        Glyph { icon: S.update-state == 4 ? Icon.warning : Icon.update; color: S.update-state == 4 ? Theme.danger : Theme.accent; }
+        Label { text: S.update-text; horizontal-stretch: 1; font-weight: 600; }
+        if S.update-state == 2 : ProgressBar { width: 10rem; value: S.update-progress; }
+        if S.update-state == 1 : Button { kind: 2; text: Locale.tr("update-notes"); clicked => { S.act("update-notes", 0, ""); } }
+        if S.update-state == 1 : Button { kind: 1; text: Locale.tr("update-install"); clicked => { S.act("update-install", 0, ""); } }
+        if S.update-state == 3 : Button { kind: 1; text: Locale.tr("update-restart"); clicked => { S.act("update-restart", 0, ""); } }
+        if S.update-state != 2 : IconButton { icon: Icon.close; tip: Locale.tr("action-close"); clicked => { S.act("update-dismiss", 0, ""); } }
+    }
+}
+
+// One quiet line at the bottom: what happened last, and free space.
+component StatusBar inherits Row {
+    spacing: Theme.s3;
+    height: 1.6rem;
+    Text {
+        text: S.opening-snapshot ? Locale.tr("snapshot-opening") : S.screen == 1 ? S.status : "";
+        font-size: Theme.font-sm;
+        color: Theme.muted;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+        horizontal-alignment: Locale.rtl ? right : left;
+    }
+    if S.disk-used >= 0 : ShareBar {
+        width: 6rem;
+        value: S.disk-used;
+        fill: S.disk-used > 0.92 ? Theme.danger : S.disk-used > 0.8 ? Theme.warning : Theme.bar;
+    }
+    Text {
+        text: S.status-end;
+        font-size: Theme.font-sm;
+        color: Theme.muted;
+        vertical-alignment: center;
+        horizontal-stretch: 0;
+    }
+}
+
+component Toast inherits Rectangle {
+    in property <bool> shown;
+    in property <length> limit: 600px;
+    width: min(toast-text.preferred-width + 3 * Theme.s4 + 2rem, limit);
+    height: max(toast-text.preferred-height, 2rem) + 2 * Theme.s3;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow;
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: Theme.normal; }
+    accessible-role: text;
+    accessible-label: S.toast;
+    // Placed by hand rather than in a layout, so the wrapped text can
+    // size the toast without a binding loop.
+    Rectangle {
+        x: Locale.rtl ? parent.width - self.width - Theme.s3 : Theme.s3;
+        width: 2rem;
+        height: 2rem;
+        border-radius: Theme.radius;
+        background: S.toast-error ? Theme.danger-soft : Theme.success-soft;
+        Glyph { icon: S.toast-error ? Icon.warning : Icon.check; color: S.toast-error ? Theme.danger : Theme.success; }
+    }
+    toast-text := Text {
+        x: Locale.rtl ? Theme.s4 : 2rem + 2 * Theme.s3;
+        width: parent.width - 2rem - 2 * Theme.s3 - Theme.s4;
+        text: S.toast;
+        color: Theme.text;
+        font-size: Theme.font-md;
+        font-weight: 500;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-alignment: Locale.rtl ? right : left;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: S.screen == 1 && S.crumbs.length > 0 ? S.crumbs[S.crumbs.length - 1].name + " - StorageMap" : "StorageMap";
+    icon: @image-url("../../../assets/icon/storagemap-256.png");
+    min-width: 760px;
+    min-height: 520px;
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    default-font-size: Theme.base;
+    background: Theme.bg;
+    forward-focus: keys;
+    callback close-requested();
+    // A light or dark choice also restyles the built-in widgets.
+    property <int> theme-preference: Theme.preference;
+    changed theme-preference => {
+        if self.theme-preference == 1 {
+            Palette.color-scheme = ColorScheme.light;
+        } else if self.theme-preference == 2 {
+            Palette.color-scheme = ColorScheme.dark;
+        }
+    }
+
+    keys := FocusScope {
+        KeyBinding { keys: @keys(Control + O); activated => { S.act("pick-folder", 0, ""); } }
+        KeyBinding { keys: @keys(F5); enabled: S.screen == 1 && !S.saved-view; activated => { S.act("rescan", 0, ""); } }
+        KeyBinding { keys: @keys(Control + E); enabled: S.screen == 1; activated => { S.act("export", 0, ""); } }
+        KeyBinding { keys: @keys(Control + W); enabled: S.screen == 1; activated => { S.act("close-tab", S.active-tab, ""); } }
+        KeyBinding { keys: @keys(Control + F); enabled: S.screen == 1; activated => { S.act("page", 9, ""); } }
+        KeyBinding { keys: @keys(Control + Comma); activated => { S.act("settings", 0, ""); } }
+        KeyBinding { keys: @keys(Control + Q); activated => { root.close-requested(); } }
+        KeyBinding { keys: @keys(Alt + UpArrow); enabled: S.can-up; activated => { S.act("up", 0, ""); } }
+        KeyBinding { keys: @keys(Control + "+"); activated => { S.act("zoom", 1, ""); } }
+        KeyBinding { keys: @keys(Control + "="); activated => { S.act("zoom", 1, ""); } }
+        KeyBinding { keys: @keys(Control + "-"); activated => { S.act("zoom", -1, ""); } }
+        KeyBinding { keys: @keys(Control + "0"); activated => { S.act("zoom", 0, ""); } }
+        key-pressed(event) => {
+            // Escape cancels an open dialog before anything else.
+            if event.text == Key.Escape && S.dialog != 0 { S.act("dialog-cancel", 0, ""); return accept; }
+            if event.text == Key.Escape && S.scanning { S.act("stop", 0, ""); return accept; }
+            if event.text == Key.Backspace && S.can-up && S.page != 9 { S.act("up", 0, ""); return accept; }
+            return reject;
+        }
+
+        // A folder dropped anywhere on the window is scanned.
+        drop := DropArea {
+            can-drop(event) => { return S.can-drop(event.data) ? DragAction.copy : DragAction.none; }
+            dropped(event) => {
+                S.dropped(event.data);
+                return DragAction.copy;
+            }
+            VerticalLayout {
+                padding: Theme.s5;
+                padding-top: Theme.s4;
+                padding-bottom: Theme.s2;
+                spacing: Theme.s3;
+                if S.update-state > 0 : UpdateBanner {}
+                Header { quit => { root.close-requested(); } }
+                if S.tabs.length > 1 || (S.screen == 0 && S.tabs.length > 0) : ScanTabs {}
+                if S.screen == 0 : StartPage { vertical-stretch: 1; }
+                if S.screen == 1 : ScanPage { vertical-stretch: 1; }
+                StatusBar {}
+            }
+            if drop.has-drag : Rectangle {
+                border-width: 2px;
+                border-radius: Theme.radius-lg;
+                border-color: Theme.accent;
+                background: Theme.accent-soft.with-alpha(0.6);
+            }
+        }
+    }
+
+    if S.dialog == 8 : SettingsPage {}
+    Dialogs { }
+
+    toast := Toast {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - Theme.s6;
+        shown: S.toast != "";
+        limit: parent.width - 2 * Theme.s5;
+    }
+
+    // Tooltip for icon buttons, drawn above everything else.
+    if Tip.text != "" : Rectangle {
+        property <length> w: min(tip-text.preferred-width + 2 * Theme.s2, 22rem);
+        x: clamp(Tip.x - self.w / 2, 4px, root.width - self.w - 4px);
+        y: Tip.y + Tip.anchor-height + 4px + self.height > root.height ? Tip.y - self.height - 4px : Tip.y + Tip.anchor-height + 4px;
+        width: self.w;
+        height: tip-text.preferred-height + 2 * Theme.s1 + 2px;
+        border-radius: Theme.radius-sm;
+        background: Theme.dark ? #3a414d : #1f2937;
+        tip-text := Text {
+            width: parent.width - 2 * Theme.s2;
+            text: Tip.text;
+            color: #ffffff;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}

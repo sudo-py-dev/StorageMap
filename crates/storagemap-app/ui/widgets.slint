@@ -1,0 +1,781 @@
+// Small building blocks on top of the theme: mirrored rows, buttons,
+// toggles, bars, cards, setting rows, dialogs and the tooltip overlay.
+// They follow the same design as the author's other apps: white cards on
+// a cool grey page, tinted icon tiles, one muted-blue primary button.
+
+import { Theme, Locale, Icon } from "theme.slint";
+
+// A horizontal row that mirrors in right-to-left languages.
+export component Row inherits FlexboxLayout {
+    flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+    flex-wrap: no-wrap;
+    alignment: stretch;
+    cross-axis-alignment: center;
+}
+
+// Fills the rest of a row, pushing what follows to the far end.
+export component Spacer inherits Rectangle {
+    horizontal-stretch: 1;
+    min-width: 0px;
+}
+
+// Text aligned to the start of the line (left, or right in RTL).
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-md;
+    vertical-alignment: center;
+    horizontal-alignment: Locale.rtl ? right : left;
+    overflow: elide;
+}
+
+export component Muted inherits Label {
+    color: Theme.muted;
+    font-size: Theme.font-sm;
+}
+
+export component Heading inherits Label {
+    font-size: Theme.font-xl;
+    font-weight: 700;
+}
+
+// A small heading above a card, naming the group inside it.
+export component SectionTitle inherits Label {
+    color: Theme.muted;
+    font-size: Theme.font-sm;
+    font-weight: 700;
+}
+
+export component Glyph inherits Text {
+    in property <string> icon;
+    text: icon;
+    font-family: Icon.family;
+    font-size: 1.3rem;
+    color: Theme.muted;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    accessible-role: none;
+}
+
+// Focus that draws its ring only for keyboard users. A click still moves
+// focus, so Tab continues from there, but shows no ring.
+export component KeyFocus inherits FocusScope {
+    in-out property <bool> keyboard;
+    out property <bool> ring: self.has-focus && self.keyboard;
+    focus-gained(reason) => {
+        if reason != FocusReason.window-activation {
+            self.keyboard = reason == FocusReason.tab-navigation;
+        }
+    }
+}
+
+// Shared tooltip state; the window draws it above everything.
+export global Tip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> anchor-height;
+}
+
+export component TipSource inherits TouchArea {
+    in property <string> tip;
+    changed has-hover => {
+        if self.has-hover && tip != "" {
+            Tip.text = tip;
+            Tip.x = self.absolute-position.x + self.width / 2;
+            Tip.y = self.absolute-position.y;
+            Tip.anchor-height = self.height;
+        } else if Tip.text == tip {
+            Tip.text = "";
+        }
+    }
+}
+
+// The one text button. kind: 0 outlined, 1 primary (the single main action
+// of a view), 2 quiet (borderless), 3 danger (destructive confirmation).
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <int> kind;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    in property <bool> checked;
+    callback clicked();
+
+    property <bool> filled: kind == 1 || kind == 3;
+    // A disabled filled button turns neutral rather than washed out.
+    property <bool> inactive: filled && !enabled;
+    property <color> ink: inactive ? Theme.muted : filled ? Theme.on-accent : checked ? Theme.accent : Theme.text;
+
+    height: Theme.control;
+    forward-focus: focus;
+    min-width: max(Theme.control, content.preferred-width);
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius;
+    background: inactive ? Theme.surface-alt
+        : kind == 1 ? (touch.pressed ? Theme.primary-pressed : touch.has-hover ? Theme.primary-hover : Theme.primary)
+        : kind == 3 ? (touch.pressed ? Theme.danger-fill.darker(0.2) : touch.has-hover ? Theme.danger-fill.darker(0.1) : Theme.danger-fill)
+        : checked ? Theme.accent-soft
+        : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.surface-alt
+        : kind == 0 ? Theme.surface : transparent;
+    border-width: focus.ring ? 2px : kind == 0 && !checked ? 1px : 0px;
+    border-color: focus.ring ? (filled ? Theme.on-accent : Theme.accent) : Theme.border;
+    opacity: enabled || inactive ? 1 : 0.45;
+    animate background { duration: Theme.fast; }
+
+    accessible-role: button;
+    accessible-label: text != "" ? text : tip;
+    accessible-enabled: enabled;
+    accessible-checked: checked;
+    accessible-action-default => { if enabled { clicked(); } }
+
+    focus := KeyFocus {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TipSource {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    content := Row {
+        padding-left: root.text == "" ? 0px : Theme.s3 + 2px;
+        padding-right: root.text == "" ? 0px : Theme.s3 + 2px;
+        spacing: Theme.s2;
+        alignment: center;
+        if root.icon != "" : Glyph {
+            icon: root.icon;
+            font-size: 1.2rem;
+            color: root.filled || root.inactive ? root.ink : root.kind == 2 && !root.checked ? Theme.muted : Theme.accent;
+        }
+        if root.text != "" : Text {
+            text: root.text;
+            font-size: Theme.font-md;
+            font-weight: root.filled ? 600 : 500;
+            color: root.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// An icon-only button for routine actions. Its tip is also its accessible
+// label, so the icon is never a guess.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> checked;
+    in property <bool> danger;
+    callback clicked();
+    width: Theme.control;
+    height: Theme.control;
+    forward-focus: focus;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius;
+    background: checked ? Theme.accent-soft : touch.pressed ? Theme.pressed : touch.has-hover ? Theme.surface-alt : transparent;
+    border-width: focus.ring ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: enabled ? 1 : 0.4;
+    animate background { duration: Theme.fast; }
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-enabled: enabled;
+    accessible-checked: checked;
+    accessible-action-default => { if enabled { clicked(); } }
+    focus := KeyFocus {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TipSource {
+        tip: root.tip;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    Glyph {
+        icon: root.icon;
+        font-size: 1.4rem;
+        color: root.checked ? Theme.accent
+            : root.danger && touch.has-hover ? Theme.danger
+            : touch.has-hover ? Theme.text : Theme.muted;
+    }
+}
+
+// Mutually exclusive choices side by side, such as Light, Dark, System.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <[string]> icons;
+    in-out property <int> selected;
+    callback activated(int);
+    background: Theme.surface-alt;
+    border-radius: Theme.radius;
+    height: Theme.control;
+    horizontal-stretch: 0;
+    accessible-role: tab-list;
+    Row {
+        padding: 3px;
+        spacing: 3px;
+        for option[i] in root.options : Rectangle {
+            property <bool> on: i == root.selected;
+            border-radius: Theme.radius-sm;
+            background: on ? Theme.surface : t.has-hover ? Theme.border : transparent;
+            border-width: focus.ring ? 2px : on ? 1px : 0px;
+            border-color: focus.ring ? Theme.accent : Theme.border;
+            animate background { duration: Theme.fast; }
+            accessible-role: tab;
+            accessible-label: option;
+            accessible-checked: on;
+            accessible-action-default => { root.selected = i; root.activated(i); }
+            focus := KeyFocus {
+                key-pressed(event) => {
+                    if event.text == " " || event.text == "\n" {
+                        root.selected = i;
+                        root.activated(i);
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            t := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.selected = i; root.activated(i); }
+            }
+            Row {
+                padding-left: Theme.s2 + 2px;
+                padding-right: Theme.s2 + 2px;
+                spacing: 6px;
+                if i < root.icons.length && root.icons[i] != "" : Glyph {
+                    icon: root.icons[i];
+                    font-size: 1.2rem;
+                    color: on ? Theme.accent : Theme.muted;
+                }
+                Text {
+                    text: option;
+                    font-size: Theme.font-sm;
+                    font-weight: on ? 600 : 500;
+                    color: on ? Theme.text : Theme.muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// The on/off pill. The owner keeps `checked` from `toggled`.
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 40px;
+    height: 22px;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: self.height / 2;
+    background: root.checked ? (touch.has-hover ? Theme.primary-hover : Theme.primary) : (touch.has-hover ? Theme.faint : Theme.border-strong);
+    border-width: focus.ring ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: enabled ? 1 : 0.5;
+    animate background { duration: Theme.fast; }
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.flip(); }
+
+    function flip() {
+        if root.enabled {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        y: 3px;
+        // The knob sits at the "on" end in the reading direction.
+        x: (root.checked != Locale.rtl) ? parent.width - self.width - 3px : 3px;
+        border-radius: 8px;
+        background: #ffffff;
+        animate x { duration: Theme.fast; easing: ease-out; }
+    }
+    focus := KeyFocus {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.flip();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.flip(); }
+    }
+}
+
+// An on/off switch with its label and hint, for dialogs.
+export component Switch inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    min-height: Theme.control;
+    opacity: enabled ? 1 : 0.5;
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+    // A plain HorizontalLayout (not the mirrored flexbox) so wrapped text
+    // can size the row; the switch goes first in RTL.
+    HorizontalLayout {
+        spacing: Theme.s3;
+        if Locale.rtl : VerticalLayout {
+            alignment: center;
+            Toggle { checked <=> root.checked; label: root.text; enabled: root.enabled; toggled(on) => { root.toggled(on); } }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label { text: root.text; wrap: word-wrap; font-weight: 600; }
+            if root.hint != "" : Muted { text: root.hint; wrap: word-wrap; }
+        }
+        if !Locale.rtl : VerticalLayout {
+            alignment: center;
+            Toggle { checked <=> root.checked; label: root.text; enabled: root.enabled; toggled(on) => { root.toggled(on); } }
+        }
+    }
+}
+
+// A one-line switch for toolbars, where text must not wrap.
+export component InlineSwitch inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: Theme.control;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+    Row {
+        spacing: Theme.s2;
+        Toggle { checked <=> root.checked; label: root.text; enabled: root.enabled; toggled(on) => { root.toggled(on); } }
+        Text { text: root.text; color: Theme.text; font-size: Theme.font-sm; font-weight: 500; vertical-alignment: center; }
+    }
+}
+
+// A tick box for marking rows.
+export component Check inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 4px;
+    border-width: checked ? 0px : 1.5px;
+    border-color: t.has-hover ? Theme.accent : Theme.border-strong;
+    background: checked ? Theme.primary : Theme.surface;
+    opacity: enabled ? 1 : 0.45;
+    animate background { duration: Theme.fast; }
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { checked = !checked; toggled(checked); } }
+    t := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.checked = !root.checked; root.toggled(root.checked); }
+    }
+    if root.checked : Glyph {
+        icon: Icon.check;
+        font-size: 0.85rem;
+        color: Theme.on-accent;
+    }
+}
+
+// Share of a whole, as a bar growing from the line's start.
+export component ShareBar inherits Rectangle {
+    in property <float> value;
+    in property <color> fill: Theme.bar;
+    height: 6px;
+    border-radius: self.height / 2;
+    background: Theme.bar-track;
+    Rectangle {
+        width: parent.width * clamp(root.value, 0, 1);
+        x: Locale.rtl ? parent.width - self.width : 0px;
+        border-radius: parent.border-radius;
+        background: root.fill;
+    }
+}
+
+// Determinate when `value` is in 0..1, else an animated stripe.
+export component ProgressBar inherits Rectangle {
+    in property <float> value: -1;
+    height: 4px;
+    border-radius: 2px;
+    background: Theme.bar-track;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-value: value >= 0 ? round(value * 100) + "%" : "";
+    if root.value >= 0 : Rectangle {
+        width: parent.width * clamp(root.value, 0, 1);
+        x: Locale.rtl ? parent.width - self.width : 0px;
+        background: Theme.accent;
+        border-radius: parent.border-radius;
+        animate width { duration: Theme.normal; }
+    }
+    if root.value < 0 : Rectangle {
+        width: parent.width * 0.3;
+        background: Theme.accent;
+        border-radius: parent.border-radius;
+        x: Theme.reduce-motion ? 0px : (Locale.rtl ? parent.width - self.width - (parent.width * 1.3) * mod(animation-tick(), 1400ms) / 1400ms + parent.width * 0.3 : -parent.width * 0.3 + (parent.width * 1.3) * mod(animation-tick(), 1400ms) / 1400ms);
+    }
+}
+
+// A search box with a leading icon and, once something is typed, a clear
+// button. Text follows the reading direction.
+export component SearchField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <string> clear-label;
+    callback edited(string);
+    forward-focus: input;
+    height: Theme.control;
+    min-width: 8rem;
+    horizontal-stretch: 1;
+    border-radius: Theme.radius;
+    background: Theme.surface;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    Row {
+        padding-left: Locale.rtl ? Theme.s1 : Theme.s3;
+        padding-right: Locale.rtl ? Theme.s3 : Theme.s1;
+        spacing: Theme.s2;
+        Glyph { icon: Icon.search; font-size: 1.2rem; }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            height: Theme.control;
+            clip: true;
+            if root.text == "" : Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.muted;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+                horizontal-alignment: Locale.rtl ? right : left;
+                overflow: elide;
+            }
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                single-line: true;
+                vertical-alignment: center;
+                horizontal-alignment: Locale.rtl ? right : left;
+                font-size: Theme.font-md;
+                color: Theme.text;
+                selection-background-color: Theme.selection;
+                selection-foreground-color: Theme.text;
+                accessible-label: root.label;
+                edited => { root.edited(self.text); }
+            }
+        }
+        if root.text != "" : IconButton {
+            width: 1.9rem;
+            height: 1.9rem;
+            icon: Icon.close;
+            tip: root.clear-label;
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+    }
+}
+
+// A white surface that groups one section of a page.
+export component Card inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+// A card whose rows run edge to edge, such as settings and link lists.
+export component ListCard inherits Card {
+    clip: true;
+    VerticalLayout {
+        @children
+    }
+}
+
+export component Divider inherits Rectangle {
+    background: Theme.border;
+    height: 1px;
+    vertical-stretch: 0;
+}
+
+// A hairline between rows of a ListCard, starting at the text column.
+export component RowDivider inherits Rectangle {
+    height: 1px;
+    vertical-stretch: 0;
+    Rectangle {
+        x: Locale.rtl ? Theme.s4 : 60px;
+        width: parent.width - 60px - Theme.s4;
+        background: Theme.border;
+    }
+}
+
+// A tinted square behind an icon. tone: 0 accent, 1 danger, 2 success, 3 warning.
+export component IconTile inherits Rectangle {
+    in property <string> icon;
+    in property <int> tone;
+    in property <length> size: 32px;
+    width: size;
+    height: size;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.radius;
+    background: tone == 1 ? Theme.danger-soft : tone == 2 ? Theme.success-soft : tone == 3 ? Theme.warning-soft : Theme.accent-soft;
+    Glyph {
+        icon: root.icon;
+        font-size: root.size * 0.56;
+        color: root.tone == 1 ? Theme.danger : root.tone == 2 ? Theme.success : root.tone == 3 ? Theme.warning : Theme.accent;
+    }
+}
+
+// A small rounded label, such as a version or a count.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: Theme.accent-soft;
+    in property <color> ink: Theme.accent;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    height: 22px;
+    width: chip-text.preferred-width + 2 * Theme.s2;
+    background: root.fill;
+    border-radius: Theme.radius-sm;
+    chip-text := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.font-sm;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// The title and explanation of a setting; both wrap.
+component SettingText inherits VerticalLayout {
+    in property <string> title;
+    in property <string> description;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    spacing: 2px;
+    alignment: center;
+    Label { text: root.title; font-weight: 600; wrap: word-wrap; }
+    if root.description != "" : Muted { text: root.description; wrap: word-wrap; }
+}
+
+// A labelled setting: icon tile, title and explanation, with its control
+// at the end of the line. Placed by hand rather than in a row layout: the
+// text gets an exact width, so a long wrapped explanation grows the row
+// instead of being cut off. The parts swap sides in right-to-left languages.
+export component SettingRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> description;
+    property <length> pad-x: Theme.s4;
+    property <length> gap: Theme.s3;
+    property <length> tile: 32px;
+    property <length> controls-width: controls.preferred-width;
+    property <length> controls-gap: controls-width > 0 ? gap : 0px;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    min-height: max(60px, text.preferred-height + 2 * Theme.s3);
+    preferred-height: self.min-height;
+    IconTile {
+        x: Locale.rtl ? root.width - root.pad-x - root.tile : root.pad-x;
+        y: (root.height - self.height) / 2;
+        size: root.tile;
+        icon: root.icon;
+    }
+    text := SettingText {
+        x: Locale.rtl ? root.pad-x + root.controls-width + root.controls-gap : root.pad-x + root.tile + root.gap;
+        y: (root.height - self.height) / 2;
+        width: max(0px, root.width - 2 * root.pad-x - root.tile - root.gap - root.controls-width - root.controls-gap);
+        height: self.preferred-height;
+        title: root.title;
+        description: root.description;
+    }
+    controls := HorizontalLayout {
+        x: Locale.rtl ? root.pad-x : root.width - root.pad-x - self.width;
+        y: (root.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: Theme.s2;
+        @children
+    }
+}
+
+// A setting whose control needs the full width (lists of paths): the
+// title row on top, the control under it.
+export component SettingBlock inherits VerticalLayout {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> description;
+    padding-bottom: Theme.s3;
+    SettingRow { icon: root.icon; title: root.title; description: root.description; }
+    HorizontalLayout {
+        padding-left: Theme.s4;
+        padding-right: Theme.s4;
+        VerticalLayout { @children }
+    }
+}
+
+// A row that opens something (a web page, a dialog). The whole row is
+// the target.
+export component LinkRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> description;
+    in property <string> trailing: Icon.open;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.description;
+    accessible-action-default => { root.clicked(); }
+    background: touch.pressed ? Theme.surface-alt : touch.has-hover ? Theme.hover : transparent;
+    border-width: focus.ring ? 2px : 0px;
+    border-color: Theme.accent;
+    animate background { duration: Theme.fast; }
+    focus := KeyFocus {
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    SettingRow {
+        icon: root.icon;
+        title: root.title;
+        description: root.description;
+        Glyph { icon: root.trailing; font-size: 1.15rem; }
+    }
+}
+
+// A modal frame: dims the window, centres a card, Escape cancels.
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    // Shown in a tinted tile before the title when set.
+    in property <string> icon;
+    in property <int> tone;
+    in property <length> card-width: 480px;
+    callback cancel();
+    background: Theme.scrim;
+    opacity: 0;
+    init => { self.opacity = 1; }
+    animate opacity { duration: Theme.normal; easing: ease-out; }
+    TouchArea {
+        // Swallow clicks outside the card.
+    }
+    // Wraps the card, so Escape reaches this scope from anything focused
+    // inside the dialog.
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            return reject;
+        }
+        Card {
+        width: min(root.card-width, root.width - 2 * Theme.s5);
+        height: min(self.preferred-height, root.height - 2 * Theme.s5);
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: 8px;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+        VerticalLayout {
+            padding: Theme.s5;
+            spacing: Theme.s4;
+            // A plain HorizontalLayout so the wrapped title can size the
+            // row; the order mirrors by hand in right-to-left languages.
+            if root.title != "" : HorizontalLayout {
+                spacing: Theme.s3;
+                if Locale.rtl : VerticalLayout {
+                    alignment: start;
+                    IconButton { icon: Icon.close; tip: Locale.tr("action-close"); clicked => { root.cancel(); } }
+                }
+                if root.icon != "" && !Locale.rtl : VerticalLayout {
+                    alignment: start;
+                    IconTile { icon: root.icon; tone: root.tone; size: 36px; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    alignment: center;
+                    spacing: 2px;
+                    Label { text: root.title; font-size: Theme.font-xl; font-weight: 700; wrap: word-wrap; }
+                    if root.subtitle != "" : Muted { text: root.subtitle; font-size: Theme.font-md; wrap: word-wrap; }
+                }
+                if root.icon != "" && Locale.rtl : VerticalLayout {
+                    alignment: start;
+                    IconTile { icon: root.icon; tone: root.tone; size: 36px; }
+                }
+                if !Locale.rtl : VerticalLayout {
+                    alignment: start;
+                    IconButton { icon: Icon.close; tip: Locale.tr("action-close"); clicked => { root.cancel(); } }
+                }
+            }
+            @children
+        }
+    }
+    }
+}
+
+// A row of dialog buttons at the line's end.
+export component DialogButtons inherits Row {
+    alignment: end;
+    spacing: Theme.s2;
+    padding-top: Theme.s1;
+}

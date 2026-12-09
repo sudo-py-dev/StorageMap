@@ -1,0 +1,252 @@
+// Everything Rust shows in the window, and the one callback the window
+// uses to report what the user did. Rust fills this global after every
+// change (see src/bridge.rs).
+
+import { Column, TableRow } from "table.slint";
+
+export struct Volume {
+    path: string,
+    name: string,
+    detail: string,
+    icon: string,
+    used: float,
+    used-text: string,
+    // 0 fine, 1 getting full, 2 almost full
+    level: int,
+}
+
+export struct Recent {
+    path: string,
+    name: string,
+}
+
+export struct ScanTab {
+    title: string,
+    tip: string,
+    scanning: bool,
+    saved: bool,
+}
+
+export struct Crumb {
+    id: int,
+    name: string,
+}
+
+export struct Swatch {
+    name: string,
+    color: color,
+    value: string,
+}
+
+export struct TileLabel {
+    x: length,
+    y: length,
+    width: length,
+    name: string,
+    size: string,
+    dark-text: bool,
+}
+
+export struct Slice {
+    id: int,
+    commands: string,
+    color: color,
+    name: string,
+    value: string,
+    share: float,
+    share-text: string,
+}
+
+export struct Shortcut {
+    keys: string,
+    action: string,
+}
+
+export global S {
+    // 0 start screen, 1 a scan
+    in property <int> screen;
+    in property <string> version;
+    in property <bool> elevated;
+    in property <bool> windows;
+    in property <[Volume]> volumes;
+    in property <bool> discovering-volumes;
+    in property <bool> opening-snapshot;
+    in property <[Recent]> recent;
+
+    // Scan tabs and the running scan.
+    in property <[ScanTab]> tabs;
+    in property <int> active-tab;
+    in property <bool> scanning;
+    in property <bool> scan-stopping;
+    in property <bool> busy;
+    in property <string> progress-text;
+    in property <bool> saved-view;
+    in property <string> saved-banner;
+
+    // The focused folder.
+    in property <[Crumb]> crumbs;
+    in property <bool> can-up;
+    in property <int> metric;
+    in-out property <int> page;
+    in property <[string]> page-titles;
+    in property <[string]> page-icons;
+    in property <string> cleanup-badge;
+
+    // Folder tree (left pane).
+    in property <[Column]> tree-columns;
+    in property <[TableRow]> tree-rows;
+    in-out property <int> tree-current: -1;
+    in property <[string]> tree-filters;
+    in property <int> tree-filter;
+
+    // The right pane's table (details, lists, search, changes, ...).
+    in property <[Column]> list-columns;
+    in property <[TableRow]> list-rows;
+    in-out property <int> list-current: -1;
+    in property <string> list-empty;
+    in property <string> list-summary;
+
+    // Treemap.
+    in property <image> treemap;
+    in property <[TileLabel]> tile-labels;
+    in property <[Swatch]> legend;
+    in property <string> treemap-tip;
+    // Outlines over the treemap image: the tile under the pointer and the
+    // selected one, in logical pixels.
+    in property <bool> hover-show;
+    in property <length> hover-x;
+    in property <length> hover-y;
+    in property <length> hover-width;
+    in property <length> hover-height;
+    in property <bool> pick-show;
+    in property <length> pick-x;
+    in property <length> pick-y;
+    in property <length> pick-width;
+    in property <length> pick-height;
+
+    // Chart.
+    in property <[Slice]> slices;
+    in property <int> chart-style;
+    in property <string> chart-center;
+    in property <string> chart-caption;
+
+    // Types / owners and ages.
+    in property <bool> by-owner;
+    in property <bool> owners-supported;
+
+    // Search.
+    in-out property <string> query;
+    in property <bool> show-filters;
+    in property <[string]> filter-entries;
+    in property <int> filter-entry;
+    in property <[string]> filter-types;
+    in property <int> filter-type;
+    in property <[string]> filter-sizes;
+    in property <int> filter-size;
+    in property <[string]> filter-ages;
+    in property <int> filter-age;
+    in property <[string]> filter-attributes;
+    in property <int> filter-attribute;
+    in property <[string]> filter-owners;
+    in property <int> filter-owner;
+    in property <bool> search-all-tabs;
+    in property <[string]> saved-searches;
+
+    // Changes.
+    in property <bool> has-comparison;
+    in property <string> compare-text;
+    in property <[string]> snapshots;
+
+    // Duplicates. 0 idle, 1 searching, 2 found, 3 acting
+    in property <int> dup-state;
+    in property <string> dup-text;
+    in property <float> dup-progress: -1;
+    in property <[string]> dup-sizes;
+    in property <int> dup-size;
+    in property <bool> dup-sha;
+    in property <[string]> dup-rules;
+    in property <int> dup-rule;
+    in property <int> dup-marked;
+
+    // Cleanup.
+    in property <string> cleanup-total;
+
+    // Marked entries and bulk actions.
+    in property <int> marked;
+    in property <string> marked-text;
+    in property <string> bulk-text;
+    in property <float> bulk-progress: -1;
+
+    // Status bar.
+    in property <string> status;
+    in property <string> status-end;
+    in property <float> disk-used: -1;
+
+    // Messages.
+    in property <string> toast;
+    in property <bool> toast-error;
+    in property <int> toast-serial;
+
+    // Update banner. 0 none, 1 available, 2 downloading, 3 restart, 4 failed
+    in property <int> update-state;
+    in property <string> update-text;
+    in property <float> update-progress: -1;
+    in property <string> release-notes;
+
+    // Dialogs. 0 none, 1 trash, 2 empty trash, 3 trash marked, 4 rename,
+    // 5 export, 6 about, 7 release notes, 8 settings
+    in property <int> dialog;
+    in property <string> dialog-title;
+    in property <string> dialog-confirm;
+    in property <string> dialog-text;
+    in property <string> dialog-detail;
+    in-out property <string> rename-find;
+    in-out property <string> rename-replace;
+    in property <[string]> rename-preview;
+    in property <bool> rename-ok;
+    in property <string> rename-problem;
+
+    // Export options.
+    in property <[string]> export-formats;
+    in property <int> export-format;
+    in property <[string]> export-depths;
+    in property <int> export-depth;
+    in property <[string]> export-includes;
+    in property <int> export-include;
+    in property <bool> export-readable;
+    in property <[Column]> export-columns;
+
+    // Settings. Sections: 0 general, 1 appearance, 2 scanning,
+    // 3 integration, 4 updates, 5 shortcuts, 6 about
+    in-out property <int> settings-section;
+    in property <[string]> languages;
+    in property <int> language;
+    in property <int> theme;
+    in property <int> scale;
+    in property <[string]> scales;
+    in property <[string]> units;
+    in property <int> unit;
+    in property <int> decimals;
+    in property <bool> highlight-large;
+    in property <int> treemap-depth;
+    in property <bool> treemap-files;
+    in property <bool> treemap-labels;
+    in property <bool> cross-fs;
+    in property <bool> prefer-mft;
+    in property <bool> auto-snapshot;
+    in property <string> excludes;
+    in property <string> includes;
+    in property <bool> check-updates;
+    in property <string> update-status;
+    in property <bool> update-busy;
+    in property <[Shortcut]> shortcuts;
+
+    // What the user did: a verb, an entry or index, and a text argument.
+    callback act(string, int, string);
+    // The treemap's size in physical pixels, and pointer events on it.
+    callback treemap-resized(int, int, float);
+    callback treemap-pointer(string, length, length);
+    // Something dragged over the window, and dropped on it: folders are scanned.
+    pure callback can-drop(data-transfer) -> bool;
+    callback dropped(data-transfer);
+}

@@ -5,31 +5,38 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod bridge;
 mod bulk;
 mod cli;
-mod devshot;
+mod clipboard;
 mod filetype;
 mod fmt;
+mod glyph;
 mod i18n;
-mod icons;
+mod model;
 mod platform;
+mod rows;
 mod scan_job;
 mod settings;
 mod tabs;
-mod theme;
 mod update;
-mod views;
-mod widgets;
+mod wake;
+
+/// The window and its state, compiled from `ui/` by the build script.
+/// The generated code is Slint's, not ours: our lints don't apply to it.
+#[allow(
+    clippy::all,
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used
+)]
+mod ui {
+    slint::include_modules!();
+}
 
 use std::process::ExitCode;
 
-const MIN_WINDOW: [f32; 2] = [760.0, 480.0];
-const DEFAULT_WINDOW: [f32; 2] = [1280.0, 820.0];
-
-fn window_icon() -> egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon/storagemap-256.png"))
-        .unwrap_or_default()
-}
+use slint::ComponentHandle;
 
 fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -61,23 +68,7 @@ fn main() -> ExitCode {
         return cli::run(&args);
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("StorageMap")
-            .with_app_id("storagemap")
-            .with_inner_size(DEFAULT_WINDOW)
-            .with_min_inner_size(MIN_WINDOW)
-            .with_drag_and_drop(true)
-            .with_icon(window_icon()),
-        persist_window: true,
-        ..Default::default()
-    };
-    let initial = args.path;
-    match eframe::run_native(
-        "StorageMap",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)))),
-    ) {
+    match run(args.path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(%e, "cannot start the window");
@@ -85,4 +76,28 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Opens the window and runs until it closes.
+fn run(initial: Option<std::path::PathBuf>) -> Result<(), slint::PlatformError> {
+    // A settings file that cannot be read is left alone (not overwritten
+    // with defaults) and the problem is shown once the window is up.
+    let path = settings::settings_path();
+    let (loaded, problem) = match path.as_deref().map(settings::load) {
+        Some(Ok(s)) => (s, None),
+        Some(Err(e)) => (settings::Settings::default(), Some(e.to_string())),
+        None => (settings::Settings::default(), None),
+    };
+    let save_to = if problem.is_some() { None } else { path };
+
+    let ui = ui::AppWindow::new()?;
+    let mut app = app::App::new(loaded, initial, bridge::waker());
+    if let Some(e) = problem {
+        let text = app.i18n.v(&e);
+        app.notify(text, true);
+    }
+    let bridge = bridge::install(&ui, app, save_to);
+    ui.run()?;
+    bridge.borrow_mut().app.exit();
+    Ok(())
 }

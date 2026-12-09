@@ -1,11 +1,36 @@
 //! OS integration: file manager hooks, elevation, consoles.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The app's per-user data folder: `~/.local/share/storagemap` on Linux,
+/// `%APPDATA%\storagemap\data` on Windows. Same place earlier versions used,
+/// so saved scans carry over.
+pub fn data_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("storagemap").join("data"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::home_dir().map(|p| p.join("Library/Application Support/storagemap"))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::home_dir().map(|p| p.join(".local").join("share")))
+            .map(|p| p.join("storagemap"))
+    }
+}
 
 /// Where snapshots are kept (per user, next to the app's settings).
-pub fn snapshot_dir() -> Option<std::path::PathBuf> {
-    eframe::storage_dir("storagemap").map(|d| d.join("snapshots"))
+pub fn snapshot_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("snapshots"))
 }
 
 /// Where a path sits relative to the system trash.

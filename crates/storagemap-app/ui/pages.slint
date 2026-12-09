@@ -1,0 +1,861 @@
+// The start screen and the scan workspace: folder tree on one side, the
+// chosen view (treemap, chart, details, lists, tools) on the other.
+
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Locale, Icon } from "theme.slint";
+import { Row, Spacer, Label, Muted, Heading, SectionTitle, Glyph, KeyFocus, TipSource, SearchField, Button, IconButton, Segmented, Switch, InlineSwitch, ShareBar, ProgressBar, Card, ListCard, RowDivider, IconTile, SettingRow, LinkRow, Divider } from "widgets.slint";
+import { DataTable } from "table.slint";
+import { S } from "state.slint";
+
+component VolumeCard inherits Card {
+    in property <string> path;
+    in property <string> name;
+    in property <string> detail;
+    in property <string> icon;
+    in property <float> used;
+    in property <string> used-text;
+    in property <int> level;
+    width: 17rem;
+    height: self.preferred-height;
+    background: t.pressed ? Theme.surface-alt : t.has-hover ? Theme.hover : Theme.surface;
+    border-color: t.has-hover || focus.ring ? Theme.accent : Theme.border;
+    border-width: focus.ring ? 2px : 1px;
+    animate background, border-color { duration: Theme.fast; }
+    accessible-role: button;
+    accessible-label: name + ", " + used-text;
+    accessible-action-default => { S.act("scan", 0, path); }
+    focus := KeyFocus {
+        key-pressed(event) => {
+            if event.text == " " || event.text == "\n" {
+                S.act("scan", 0, root.path);
+                return accept;
+            }
+            return reject;
+        }
+    }
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { S.act("scan", 0, root.path); }
+    }
+    VerticalLayout {
+        padding: Theme.s4;
+        spacing: Theme.s3;
+        Row {
+            spacing: Theme.s3;
+            IconTile { icon: root.icon; tone: root.level == 2 ? 1 : root.level == 1 ? 3 : 0; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                spacing: 2px;
+                Label { text: root.name; font-weight: 600; }
+                // A left-to-right mark keeps a leading "/" at the start.
+                Muted { text: "\u{200E}" + root.detail; }
+            }
+        }
+        ShareBar {
+            value: root.used;
+            fill: root.level == 2 ? Theme.danger : root.level == 1 ? Theme.warning : Theme.bar;
+        }
+        Muted { text: root.used-text; }
+    }
+}
+
+// The scan's progress while it runs: shown above the views.
+component ScanProgress inherits Rectangle {
+    background: Theme.surface;
+    height: self.preferred-height;
+    VerticalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        spacing: Theme.s2;
+        Row {
+            spacing: Theme.s2;
+            Glyph { icon: Icon.hourglass; color: Theme.accent; }
+            Label { text: S.progress-text; horizontal-stretch: 1; font-size: Theme.font-sm; }
+            Button {
+                icon: Icon.stop;
+                text: Locale.tr("action-stop");
+                tip: Locale.tr("action-stop") + "  (Esc)";
+                enabled: !S.scan-stopping;
+                clicked => { S.act("stop", 0, ""); }
+            }
+        }
+        ProgressBar { value: -1; }
+    }
+}
+
+// What can be mapped: drives, recent folders, and (on Windows) the
+// faster administrator scan.
+export component StartPage inherits Rectangle {
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-top: Theme.s2;
+            padding-bottom: Theme.s4;
+            spacing: Theme.s3;
+            Card {
+                background: @linear-gradient(115deg, Theme.accent-soft, Theme.surface 75%);
+                VerticalLayout {
+                    padding: Theme.s5;
+                    spacing: Theme.s3;
+                    Heading { text: Locale.tr("start-title"); font-size: Theme.font-xxl; }
+                    Muted { text: Locale.tr("start-subtitle"); font-size: Theme.font-md; }
+                    FlexboxLayout {
+                        flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                        flex-wrap: wrap;
+                        spacing: Theme.s2;
+                        Button {
+                            kind: 1;
+                            icon: Icon.folder-open;
+                            text: Locale.tr("action-scan-folder");
+                            tip: Locale.tr("action-scan-folder") + "  (Ctrl+O)";
+                            clicked => { S.act("pick-folder", 0, ""); }
+                        }
+                        Button {
+                            icon: Icon.snapshot;
+                            text: Locale.tr("action-open-snapshot");
+                            enabled: !S.opening-snapshot;
+                            clicked => { S.act("open-snapshot", 0, ""); }
+                        }
+                    }
+                    Muted { text: Locale.tr("start-drop-hint"); }
+                }
+            }
+            if S.scanning : Card {
+                clip: true;
+                VerticalLayout { ScanProgress {} }
+            }
+            if S.windows && !S.elevated : ListCard {
+                SettingRow {
+                    icon: Icon.lightning;
+                    title: Locale.tr("admin-title");
+                    description: Locale.tr("admin-hint");
+                    Button {
+                        icon: Icon.shield;
+                        text: Locale.tr("action-run-as-admin");
+                        clicked => { S.act("run-as-admin", 0, ""); }
+                    }
+                }
+            }
+            if S.windows && !S.elevated : Rectangle { height: Theme.s3; }
+            SectionTitle { text: Locale.tr("start-drives"); }
+            if S.volumes.length == 0 : Muted {
+                text: Locale.tr(S.discovering-volumes ? "start-discovering-drives" : "start-no-drives");
+            }
+            FlexboxLayout {
+                flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                flex-wrap: wrap;
+                spacing: Theme.s3;
+                for v in S.volumes : VolumeCard {
+                    path: v.path;
+                    name: v.name;
+                    detail: v.detail;
+                    icon: v.icon;
+                    used: v.used;
+                    used-text: v.used-text;
+                    level: v.level;
+                }
+            }
+            if S.recent.length > 0 : Rectangle { height: Theme.s3; }
+            if S.recent.length > 0 : SectionTitle { text: Locale.tr("start-recent"); }
+            if S.recent.length > 0 : ListCard {
+                for r[i] in S.recent : VerticalLayout {
+                    if i > 0 : RowDivider {}
+                    LinkRow {
+                        icon: Icon.folder;
+                        title: r.name;
+                        description: "\u{200E}" + r.path;
+                        trailing: Locale.rtl ? Icon.caret-left : Icon.caret-right;
+                        clicked => { S.act("scan", 0, r.path); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component TreemapPage inherits Rectangle {
+    background: Theme.surface;
+    VerticalLayout {
+        area := Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            changed width => { S.treemap-resized(self.width / 1phx, self.height / 1phx, 1phx / 1px); }
+            changed height => { S.treemap-resized(self.width / 1phx, self.height / 1phx, 1phx / 1px); }
+            init => { S.treemap-resized(self.width / 1phx, self.height / 1phx, 1phx / 1px); }
+            Image {
+                source: S.treemap;
+                width: parent.width;
+                height: parent.height;
+                image-fit: fill;
+                accessible-role: image;
+                accessible-label: Locale.tr("tab-treemap");
+            }
+            for l in S.tile-labels : Text {
+                x: l.x + 4px;
+                y: l.y + 2px;
+                width: max(0px, l.width - 8px);
+                text: l.name + (l.size != "" ? "  " + l.size : "");
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                color: l.dark-text ? #1b1f27 : #ffffff;
+                overflow: elide;
+                horizontal-alignment: Locale.rtl ? right : left;
+            }
+            if S.pick-show : Rectangle {
+                x: S.pick-x;
+                y: S.pick-y;
+                width: S.pick-width;
+                height: S.pick-height;
+                border-width: 2px;
+                border-color: Theme.accent;
+            }
+            if S.hover-show : Rectangle {
+                x: S.hover-x;
+                y: S.hover-y;
+                width: S.hover-width;
+                height: S.hover-height;
+                border-width: 1.5px;
+                border-color: Theme.dark ? #ffffff : #000000;
+            }
+            ContextMenuArea {
+                Menu {
+                    MenuItem { title: Locale.tr("action-open"); activated => { S.act("open", -2, ""); } }
+                    MenuItem { title: Locale.tr("action-show-in-folder"); activated => { S.act("reveal", -2, ""); } }
+                    MenuItem { title: Locale.tr("action-copy-path"); activated => { S.act("copy", -2, ""); } }
+                    MenuSeparator {}
+                    MenuItem { title: Locale.tr("action-show-here"); activated => { S.act("focus", -2, ""); } }
+                    MenuItem { title: Locale.tr("action-mark"); activated => { S.act("mark", -2, ""); } }
+                    MenuSeparator {}
+                    MenuItem { title: Locale.tr("action-trash"); activated => { S.act("trash", -2, ""); } }
+                }
+                t := TouchArea {
+                    mouse-cursor: pointer;
+                    // pointer-event already reports moves; `moved` would send them twice.
+                    changed has-hover => { if !self.has-hover { S.treemap-pointer("leave", 0, 0); } }
+                    clicked => { S.treemap-pointer("click", self.mouse-x, self.mouse-y); }
+                    double-clicked => { S.treemap-pointer("open", self.mouse-x, self.mouse-y); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.move { S.treemap-pointer("move", self.mouse-x, self.mouse-y); }
+                        if e.button == PointerEventButton.back && e.kind == PointerEventKind.up { S.act("up", 0, ""); }
+                    }
+                    scroll-event(e) => {
+                        if e.delta-y < 0 { S.act("up", 0, ""); return accept; }
+                        return reject;
+                    }
+                }
+            }
+            if S.treemap-tip != "" && t.has-hover : Rectangle {
+                x: min(t.mouse-x + 14px, parent.width - self.width - 4px);
+                y: t.mouse-y + 20px > parent.height - self.height ? t.mouse-y - self.height - 8px : t.mouse-y + 20px;
+                width: min(tip.preferred-width + 2 * Theme.s3, 26rem);
+                height: tip.preferred-height + 2 * Theme.s2;
+                background: Theme.raised;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.border;
+                drop-shadow-blur: 8px;
+                drop-shadow-color: Theme.shadow;
+                tip := Text {
+                    x: Theme.s3;
+                    width: parent.width - 2 * Theme.s3;
+                    text: S.treemap-tip;
+                    color: Theme.text;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-alignment: Locale.rtl ? right : left;
+                }
+            }
+        }
+        Rectangle {
+            height: self.preferred-height;
+            background: Theme.surface-alt;
+            FlexboxLayout {
+                flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+                flex-wrap: wrap;
+                padding: Theme.s2;
+                spacing: Theme.s3;
+                for s in S.legend : Row {
+                    spacing: Theme.s1;
+                    Rectangle { cross-axis-self-alignment: center; width: 0.7rem; height: 0.7rem; border-radius: 2px; background: s.color; }
+                    Text { text: s.name; font-size: Theme.font-xs; color: Theme.text; vertical-alignment: center; }
+                    Text { text: s.value; font-size: Theme.font-xs; color: Theme.muted; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+}
+
+export component ChartPage inherits Rectangle {
+    background: Theme.surface;
+    in-out property <int> hovered: -1;
+    VerticalLayout {
+        padding: Theme.s4;
+        spacing: Theme.s3;
+        Row {
+            spacing: Theme.s2;
+            Muted { text: S.chart-caption; horizontal-stretch: 1; }
+            Segmented {
+                options: [Locale.tr("chart-donut"), Locale.tr("chart-bars")];
+                icons: [Icon.chart, Icon.bars];
+                selected: S.chart-style;
+                activated(i) => { S.act("chart-style", i, ""); }
+            }
+        }
+        if S.chart-style == 0 : Row {
+            vertical-stretch: 1;
+            spacing: Theme.s5;
+            Rectangle {
+                property <length> side: min(self.width, self.height);
+                horizontal-stretch: 1;
+                min-width: 12rem;
+                min-height: 12rem;
+                for s[i] in S.slices : Path {
+                    x: (parent.width - parent.side) / 2;
+                    y: (parent.height - parent.side) / 2;
+                    width: parent.side;
+                    height: parent.side;
+                    viewbox-width: 200;
+                    viewbox-height: 200;
+                    commands: s.commands;
+                    fill: root.hovered == i ? s.color.brighter(0.2) : s.color;
+                    stroke: Theme.surface;
+                    stroke-width: 1.5px;
+                    accessible-role: none;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: S.chart-center;
+                        font-size: Theme.font-lg;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                width: 40%;
+                alignment: center;
+                spacing: 2px;
+                for s[i] in S.slices : Rectangle {
+                    height: Theme.row;
+                    border-radius: Theme.radius;
+                    background: lt.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: s.name + " " + s.value;
+                    accessible-action-default => { S.act("focus", s.id, ""); }
+                    lt := TouchArea {
+                        mouse-cursor: s.id >= 0 ? pointer : default;
+                        changed has-hover => { root.hovered = self.has-hover ? i : -1; }
+                        clicked => { if s.id >= 0 { S.act("focus", s.id, ""); } }
+                    }
+                    Row {
+                        padding-left: Theme.s2;
+                        padding-right: Theme.s2;
+                        spacing: Theme.s2;
+                        Rectangle { cross-axis-self-alignment: center; width: 0.8rem; height: 0.8rem; border-radius: 3px; background: s.color; }
+                        Label { text: s.name; horizontal-stretch: 1; font-size: Theme.font-sm; }
+                        Muted { text: s.value; horizontal-stretch: 0; }
+                        Muted { text: s.share-text; horizontal-stretch: 0; width: 3.2rem; horizontal-alignment: Locale.rtl ? left : right; }
+                    }
+                }
+            }
+        }
+        if S.chart-style == 1 : ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: Theme.s1;
+                for s in S.slices : Rectangle {
+                    height: Theme.row + 0.3rem;
+                    border-radius: Theme.radius;
+                    background: bt.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: s.name + " " + s.value;
+                    bt := TouchArea {
+                        mouse-cursor: s.id >= 0 ? pointer : default;
+                        clicked => { if s.id >= 0 { S.act("focus", s.id, ""); } }
+                    }
+                    Row {
+                        padding-left: Theme.s2;
+                        padding-right: Theme.s2;
+                        spacing: Theme.s3;
+                        Label { text: s.name; width: 30%; font-size: Theme.font-sm; }
+                        ShareBar { horizontal-stretch: 1; value: s.share; fill: s.color; height: 0.9rem; }
+                        Muted { text: s.value; width: 6rem; horizontal-alignment: Locale.rtl ? left : right; }
+                        Muted { text: s.share-text; width: 3.4rem; horizontal-alignment: Locale.rtl ? left : right; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A labelled drop-down used by the filter rows.
+component Choice inherits HorizontalLayout {
+    in property <string> label;
+    in property <[string]> model;
+    in property <int> current;
+    in property <string> verb;
+    spacing: Theme.s1;
+    ComboBox {
+        model: root.model;
+        current-index: root.current;
+        accessible-label: root.label;
+        selected => { S.act(root.verb, self.current-index, ""); }
+    }
+}
+
+// Tool rows above the table, one per page that needs controls.
+component PageTools inherits Rectangle {
+    property <bool> has-content: S.page == 5 || S.page == 7 || S.page == 8 || S.page == 9 || (S.page == 4 && S.owners-supported) || S.list-summary != "";
+    height: has-content ? self.preferred-height : 0px;
+    visible: has-content;
+    background: Theme.surface;
+    VerticalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        spacing: Theme.s2;
+        // Search
+        if S.page == 9 : Row {
+            spacing: Theme.s2;
+            search := SearchField {
+                horizontal-stretch: 1;
+                text <=> S.query;
+                placeholder: Locale.tr("search-hint");
+                label: Locale.tr("tab-search");
+                clear-label: Locale.tr("search-clear");
+                edited(t) => { S.act("search", 0, t); }
+                init => { self.focus(); }
+            }
+            Button {
+                icon: Icon.filter;
+                tip: Locale.tr("search-filters");
+                checked: S.show-filters;
+                clicked => { S.act("toggle-filters", 0, ""); }
+            }
+            Button {
+                icon: Icon.saved;
+                tip: Locale.tr("search-saved");
+                clicked => { saved-menu.show({x: 0, y: self.height}); }
+                saved-menu := ContextMenuArea {
+                    enabled: false;
+                    Menu {
+                        MenuItem { title: Locale.tr("search-save"); activated => { S.act("save-search", 0, ""); } }
+                        if S.saved-searches.length > 0 : MenuSeparator {}
+                        for name[i] in S.saved-searches : MenuItem {
+                            title: name;
+                            activated => { S.act("load-search", i, ""); }
+                        }
+                        if S.saved-searches.length > 0 : Menu {
+                            title: Locale.tr("search-saved-delete");
+                            for name[i] in S.saved-searches : MenuItem {
+                                title: name;
+                                activated => { S.act("delete-search", i, ""); }
+                            }
+                        }
+                    }
+                }
+            }
+            if S.list-rows.length > 0 : Button {
+                icon: Icon.export;
+                tip: Locale.tr("search-export");
+                clicked => { results-menu.show({x: 0, y: self.height}); }
+                results-menu := ContextMenuArea {
+                    enabled: false;
+                    Menu {
+                        MenuItem { title: Locale.tr("search-mark-all"); activated => { S.act("search-mark-all", 0, ""); } }
+                        MenuSeparator {}
+                        MenuItem { title: Locale.tr("search-export"); activated => { S.act("search-export", 0, ""); } }
+                        MenuItem { title: Locale.tr("export-copy"); activated => { S.act("search-copy", 0, ""); } }
+                    }
+                }
+            }
+            InlineSwitch {
+                horizontal-stretch: 0;
+                text: Locale.tr("search-all-tabs");
+                checked: S.search-all-tabs;
+                visible: S.tabs.length > 1;
+                toggled(on) => { S.act("search-all-tabs", on ? 1 : 0, ""); }
+            }
+        }
+        if S.page == 9 && S.show-filters : FlexboxLayout {
+            flex-direction: Locale.rtl ? FlexboxLayoutDirection.row-reverse : FlexboxLayoutDirection.row;
+            flex-wrap: wrap;
+            spacing: Theme.s2;
+            Choice { label: Locale.tr("filter-entries"); model: S.filter-entries; current: S.filter-entry; verb: "filter-entries"; }
+            Choice { label: Locale.tr("filter-type"); model: S.filter-types; current: S.filter-type; verb: "filter-type"; }
+            Choice { label: Locale.tr("filter-size"); model: S.filter-sizes; current: S.filter-size; verb: "filter-size"; }
+            Choice { label: Locale.tr("filter-modified"); model: S.filter-ages; current: S.filter-age; verb: "filter-age"; }
+            Choice { label: Locale.tr("filter-attribute"); model: S.filter-attributes; current: S.filter-attribute; verb: "filter-attribute"; }
+            if S.owners-supported : Choice { label: Locale.tr("filter-owner"); model: S.filter-owners; current: S.filter-owner; verb: "filter-owner"; }
+            Button { kind: 2; text: Locale.tr("filter-clear"); clicked => { S.act("clear-filters", 0, ""); } }
+        }
+        // Types / owners
+        if S.page == 4 && S.owners-supported : Row {
+            Segmented {
+                options: [Locale.tr("types-by-type"), Locale.tr("types-by-owner")];
+                selected: S.by-owner ? 1 : 0;
+                activated(i) => { S.act("by-owner", i, ""); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // Changes
+        if S.page == 7 : Row {
+            spacing: Theme.s2;
+            Glyph { icon: Icon.changes; color: Theme.accent; }
+            Label { text: S.compare-text; horizontal-stretch: 1; font-size: Theme.font-sm; }
+            if S.snapshots.length > 0 : ComboBox {
+                model: S.snapshots;
+                accessible-label: Locale.tr("compare-with");
+                selected => { S.act("compare-index", self.current-index, ""); }
+            }
+            Button { icon: Icon.folder-open; text: Locale.tr("compare-browse"); clicked => { S.act("compare-browse", 0, ""); } }
+            Button { icon: Icon.snapshot; text: Locale.tr("action-save-snapshot"); clicked => { S.act("save-snapshot", 0, ""); } }
+            if S.has-comparison : IconButton { icon: Icon.close; tip: Locale.tr("compare-clear"); clicked => { S.act("compare-clear", 0, ""); } }
+        }
+        // Duplicates
+        if S.page == 8 : Row {
+            spacing: Theme.s2;
+            Muted { text: Locale.tr("dup-min-size"); horizontal-stretch: 0; min-width: self.preferred-width; }
+            ComboBox {
+                model: S.dup-sizes;
+                current-index: S.dup-size;
+                enabled: S.dup-state != 1 && S.dup-state != 3;
+                accessible-label: Locale.tr("dup-min-size");
+                selected => { S.act("dup-size", self.current-index, ""); }
+            }
+            InlineSwitch {
+                horizontal-stretch: 0;
+                text: "SHA-256";
+                checked: S.dup-sha;
+                enabled: S.dup-state != 1 && S.dup-state != 3;
+                toggled(on) => { S.act("dup-sha", on ? 1 : 0, ""); }
+            }
+            if S.dup-state != 1 : Button {
+                kind: S.dup-state == 0 ? 1 : 0;
+                icon: Icon.search;
+                text: S.dup-state == 0 ? Locale.tr("dup-find") : Locale.tr("dup-find-again");
+                enabled: !S.scanning && S.dup-state != 3;
+                clicked => { S.act("dup-find", 0, ""); }
+            }
+            if S.dup-state == 1 : Button { icon: Icon.stop; text: Locale.tr("action-stop"); clicked => { S.act("dup-stop", 0, ""); } }
+            Muted { text: S.dup-text; horizontal-stretch: 1; }
+        }
+        if S.page == 8 && S.dup-state == 1 : ProgressBar { value: S.dup-progress; }
+        if S.page == 8 && S.dup-state == 2 : Row {
+            spacing: Theme.s2;
+            Muted { text: Locale.tr("dup-keep"); horizontal-stretch: 0; min-width: self.preferred-width; }
+            ComboBox {
+                model: S.dup-rules;
+                current-index: S.dup-rule;
+                accessible-label: Locale.tr("dup-keep");
+                selected => { S.act("dup-rule", self.current-index, ""); }
+            }
+            Button { text: Locale.tr("dup-mark-others"); clicked => { S.act("dup-mark", 0, ""); } }
+            Rectangle { horizontal-stretch: 1; }
+            Button { icon: Icon.export; tip: Locale.tr("action-export-csv"); clicked => { S.act("dup-export", 0, ""); } }
+            Button { icon: Icon.link; text: Locale.tr("dup-link"); enabled: S.dup-marked > 0 && !S.saved-view; clicked => { S.act("dup-hardlink", 0, ""); } }
+            Button { kind: 3; icon: Icon.trash; text: Locale.tr("dup-trash"); enabled: S.dup-marked > 0 && !S.saved-view; clicked => { S.act("dup-trash", 0, ""); } }
+        }
+        // Cleanup
+        if S.page == 5 : Row {
+            spacing: Theme.s2;
+            Glyph { icon: Icon.sparkle; color: Theme.success; font-size: 1.4rem; }
+            Label { text: S.cleanup-total; font-weight: 600; horizontal-stretch: 1; }
+        }
+        if S.page == 5 : Muted { text: Locale.tr("cleanup-hint"); wrap: word-wrap; }
+        if S.list-summary != "" : Muted { text: S.list-summary; font-size: Theme.font-xs; }
+    }
+}
+
+// Marked entries: what's marked and what can be done with them.
+component SelectionBar inherits Rectangle {
+    height: self.preferred-height;
+    background: Theme.accent-soft;
+    Divider { y: 0px; }
+    Row {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        padding-top: Theme.s2;
+        padding-bottom: Theme.s2;
+        spacing: Theme.s2;
+        Rectangle {
+            width: 1.6rem;
+            height: 1.6rem;
+            border-radius: Theme.radius-sm;
+            background: Theme.primary;
+            Glyph { icon: Icon.check; color: Theme.on-accent; font-size: 1rem; }
+        }
+        Label { text: S.marked-text; horizontal-stretch: 1; font-weight: 600; }
+        if S.bulk-text != "" : Muted { text: S.bulk-text; horizontal-stretch: 0; }
+        if S.bulk-text != "" : ProgressBar { width: 8rem; value: S.bulk-progress; }
+        if S.bulk-text == "" : Button { kind: 2; icon: Icon.move; text: Locale.tr("bulk-move"); enabled: !S.saved-view; clicked => { S.act("bulk-move", 0, ""); } }
+        if S.bulk-text == "" : Button { kind: 2; icon: Icon.copy; text: Locale.tr("bulk-copy"); clicked => { S.act("bulk-copy", 0, ""); } }
+        if S.bulk-text == "" : Button { kind: 2; icon: Icon.archive; text: Locale.tr("bulk-zip"); clicked => { S.act("bulk-zip", 0, ""); } }
+        if S.bulk-text == "" : Button { kind: 2; icon: Icon.rename; text: Locale.tr("bulk-rename"); enabled: !S.saved-view; clicked => { S.act("bulk-rename", 0, ""); } }
+        if S.bulk-text == "" : Button { kind: 3; icon: Icon.trash; text: Locale.tr("bulk-trash"); enabled: !S.saved-view; clicked => { S.act("bulk-trash", 0, ""); } }
+        if S.bulk-text == "" : IconButton { icon: Icon.close; tip: Locale.tr("marks-clear"); clicked => { S.act("clear-marks", 0, ""); } }
+    }
+}
+
+component PageTab inherits Rectangle {
+    in property <string> title;
+    in property <string> icon;
+    in property <bool> active;
+    in property <string> badge;
+    in property <bool> compact;
+    callback clicked();
+    height: Theme.control;
+    width: self.preferred-width;
+    border-radius: Theme.radius;
+    accessible-role: tab;
+    accessible-label: title;
+    accessible-checked: active;
+    accessible-action-default => { clicked(); }
+    // Narrow panes show inactive views as icons, named in a tooltip.
+    property <bool> icon-only: compact && !active;
+    t := TipSource { tip: root.icon-only ? root.title : ""; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    background: root.active ? Theme.accent-soft : t.has-hover ? Theme.surface-alt : transparent;
+    animate background { duration: Theme.fast; }
+    Row {
+        padding-left: root.icon-only ? Theme.s2 + 2px : Theme.s3;
+        padding-right: root.icon-only ? Theme.s2 + 2px : Theme.s3;
+        spacing: 6px;
+        Glyph { icon: root.icon; font-size: 1.15rem; color: root.active ? Theme.accent : Theme.muted; }
+        if !root.icon-only : Text {
+            text: root.title;
+            font-size: Theme.font-md;
+            font-weight: root.active ? 600 : 500;
+            color: root.active ? Theme.accent : Theme.secondary;
+            vertical-alignment: center;
+        }
+        if root.badge != "" : Rectangle {
+            height: 1.35rem;
+            width: badge-text.preferred-width + 0.8rem;
+            border-radius: Theme.radius-sm;
+            background: Theme.success-soft;
+            badge-text := Text {
+                text: root.badge;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                color: Theme.success;
+            }
+        }
+    }
+}
+
+// Where the focused folder is, a step up, and what sizes count.
+component PathBar inherits Rectangle {
+    height: self.preferred-height;
+    Row {
+        padding: Theme.s2;
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        spacing: Theme.s2;
+        IconButton {
+            icon: Icon.up;
+            tip: Locale.tr("action-up") + "  (Alt+↑)";
+            enabled: S.can-up;
+            clicked => { S.act("up", 0, ""); }
+        }
+        // Breadcrumbs of the focused folder.
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            height: Theme.control;
+            border-radius: Theme.radius;
+            background: Theme.surface-alt;
+            clip: true;
+            Row {
+                padding-left: Theme.s2;
+                padding-right: Theme.s2;
+                spacing: 0px;
+                alignment: start;
+                Glyph { icon: Icon.folder; color: Theme.accent; font-size: 1.1rem; width: 1.6rem; }
+                for c[i] in S.crumbs : Row {
+                    spacing: 0px;
+                    if i > 0 : Glyph {
+                        icon: Locale.rtl ? Icon.caret-left : Icon.caret-right;
+                        font-size: 0.8rem;
+                        color: Theme.faint;
+                        width: 1rem;
+                    }
+                    Rectangle {
+                        height: Theme.control - 8px;
+                        width: crumb-text.preferred-width + Theme.s3;
+                        border-radius: Theme.radius-sm;
+                        background: ct.has-hover ? Theme.surface : transparent;
+                        accessible-role: button;
+                        accessible-label: c.name;
+                        accessible-action-default => { S.act("focus", c.id, ""); }
+                        ct := TouchArea { mouse-cursor: pointer; clicked => { S.act("focus", c.id, ""); } }
+                        crumb-text := Text {
+                            text: c.name;
+                            font-size: Theme.font-md;
+                            font-weight: i == S.crumbs.length - 1 ? 600 : 500;
+                            color: i == S.crumbs.length - 1 ? Theme.text : Theme.muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Spacer {}
+            }
+        }
+        Segmented {
+            options: [Locale.tr("metric-size"), Locale.tr("metric-allocated"), Locale.tr("metric-files")];
+            selected: S.metric;
+            activated(i) => { S.act("metric", i, ""); }
+        }
+    }
+    Divider { y: parent.height - 1px; }
+}
+
+export component ScanPage inherits Rectangle {
+    // Share of the width the folder tree takes.
+    in-out property <float> split: 0.36;
+    // The whole workspace is one card, like the lists in the other apps.
+    background: Theme.surface;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding: 1px;
+        PathBar {}
+        if S.scanning : ScanProgress {}
+        if S.saved-view : Rectangle {
+            height: self.preferred-height;
+            background: Theme.warning-soft;
+            Row {
+                padding: Theme.s2;
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s2;
+                Glyph { icon: Icon.snapshot; color: Theme.warning; }
+                Label { text: S.saved-banner; font-size: Theme.font-sm; horizontal-stretch: 1; color: Theme.warning; font-weight: 500; }
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            property <length> tree-width: clamp(self.width * root.split, 14rem, self.width - 22rem);
+            // Folder tree pane.
+            Rectangle {
+                x: Locale.rtl ? parent.width - self.width : 0px;
+                width: body.tree-width;
+                background: Theme.surface;
+                VerticalLayout {
+                    Rectangle {
+                        height: Theme.control + 2 * Theme.s2;
+                        background: Theme.surface;
+                        Row {
+                            padding-left: Theme.s3;
+                            padding-right: Theme.s2;
+                            spacing: Theme.s2;
+                            IconTile { icon: Icon.folder; size: 1.9rem; }
+                            Label { text: Locale.tr("pane-folders"); font-weight: 600; horizontal-stretch: 1; }
+                            ComboBox {
+                                model: S.tree-filters;
+                                current-index: S.tree-filter;
+                                accessible-label: Locale.tr("tree-filter");
+                                selected => { S.act("tree-filter", self.current-index, ""); }
+                            }
+                        }
+                        Divider { y: parent.height - 1px; }
+                    }
+                    tree := DataTable {
+                        vertical-stretch: 1;
+                        label: Locale.tr("pane-folders");
+                        tree-mode: true;
+                        columns: S.tree-columns;
+                        rows: S.tree-rows;
+                        current <=> S.tree-current;
+                        row-clicked(id, i) => { S.act("tree-select", id, ""); }
+                        row-activated(id) => { S.act("toggle", id, ""); }
+                        row-action(id, a) => { S.act(a, id, ""); }
+                        toggle-expand(id, open) => { S.act(open ? "expand" : "collapse", id, ""); }
+                        toggle-mark(id) => { S.act("mark", id, ""); }
+                        header-clicked(key) => { S.act("tree-sort", 0, key); }
+                        column-action(key, a) => { S.act("column-" + a, 0, "tree:" + key); }
+                    }
+                }
+            }
+            // Splitter.
+            Rectangle {
+                x: Locale.rtl ? parent.width - body.tree-width - self.width / 2 : body.tree-width - self.width / 2;
+                width: 6px;
+                Rectangle {
+                    width: 1px;
+                    background: split-touch.has-hover || split-touch.pressed ? Theme.accent : Theme.border;
+                }
+                split-touch := TouchArea {
+                    mouse-cursor: col-resize;
+                    moved => {
+                        if self.pressed {
+                            root.split = clamp((Locale.rtl ? body.width - (self.absolute-position.x - body.absolute-position.x + self.mouse-x) : self.absolute-position.x - body.absolute-position.x + self.mouse-x) / body.width, 0.15, 0.75);
+                        }
+                    }
+                }
+            }
+            // Views pane.
+            Rectangle {
+                x: Locale.rtl ? 0px : body.tree-width + 1px;
+                width: body.width - body.tree-width - 1px;
+                VerticalLayout {
+                    Rectangle {
+                        height: Theme.control + 2 * Theme.s2;
+                        background: Theme.surface;
+                        tabs-flick := Flickable {
+                            content-width: max(self.width, tabs-row.preferred-width);
+                            content-height: self.height;
+                            tabs-row := Row {
+                                height: parent.height;
+                                width: max(parent.width, self.preferred-width);
+                                x: Locale.rtl ? parent.width - self.width : 0px;
+                                padding-left: Theme.s2;
+                                padding-right: Theme.s2;
+                                spacing: 2px;
+                                alignment: start;
+                                for title[i] in S.page-titles : PageTab {
+                                    title: title;
+                                    icon: i < S.page-icons.length ? S.page-icons[i] : "";
+                                    active: S.page == i;
+                                    badge: i == 5 ? S.cleanup-badge : "";
+                                    compact: tabs-flick.width < 84rem;
+                                    clicked => { S.act("page", i, ""); }
+                                }
+                            }
+                        }
+                        Divider { y: parent.height - 1px; }
+                    }
+                    PageTools {}
+                    if S.page == 0 : TreemapPage { vertical-stretch: 1; }
+                    if S.page == 1 : ChartPage { vertical-stretch: 1; }
+                    if S.page > 1 : DataTable {
+                        vertical-stretch: 1;
+                        label: S.page-titles[S.page];
+                        columns: S.list-columns;
+                        rows: S.list-rows;
+                        empty-text: S.list-empty;
+                        current <=> S.list-current;
+                        row-menu: S.page != 4 && S.page != 6;
+                        row-clicked(id, i) => { S.act("list-select", id, ""); }
+                        row-activated(id) => { S.act("list-open", id, ""); }
+                        row-action(id, a) => { S.act(a, id, ""); }
+                        toggle-expand(id, open) => { S.act(open ? "group-expand" : "group-collapse", id, ""); }
+                        toggle-mark(id) => { S.act("list-mark", id, ""); }
+                        header-clicked(key) => { S.act("sort", 0, key); }
+                        column-action(key, a) => { S.act("column-" + a, 0, "list:" + key); }
+                    }
+                }
+            }
+        }
+        if S.marked > 0 : SelectionBar {}
+    }
+}
