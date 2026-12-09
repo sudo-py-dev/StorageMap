@@ -1366,7 +1366,14 @@ impl Bridge {
         }
         let status = parts.join(" · ");
         // The scan banner shows the same line while the scan runs.
-        s.set_progress_text(if scan.scanning { status.clone() } else { String::new() }.into());
+        s.set_progress_text(
+            if scan.scanning {
+                status.clone()
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         s.set_status(status.into());
         let volume = self
             .app
