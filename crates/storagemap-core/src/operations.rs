@@ -113,9 +113,10 @@ fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         // SAFETY: both buffers are NUL-terminated and outlive the call. With
         // no flags the call fails if `to` exists; it never replaces it.
         if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), 0) } != 0 {
-            return Ok(());
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
-        return Err(io::Error::last_os_error());
     }
     #[cfg(not(windows))]
     {
