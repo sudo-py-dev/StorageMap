@@ -12,5 +12,5 @@ deny = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# egui is taken from storytold's pinned fork (see [patch.crates-io] in Cargo.toml).
-allow-git = ["https://github.com/storytold/egui"]
+# egui and winit are taken from storytold pinned forks (see [patch.crates-io] in Cargo.toml).
+allow-git = ["https://github.com/storytold/egui", "https://github.com/storytold/winit"]

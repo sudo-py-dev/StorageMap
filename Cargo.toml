@@ -39,3 +39,6 @@ egui_system_font_provider = { git = "https://github.com/storytold/egui", rev = "
 emath = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
 epaint = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
 epaint_default_fonts = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+# egui at that commit needs winit's IME-reset and clipboard additions, which only
+# storytold's winit 0.30.13 fork has. Pinned the same way as the egui fork's own workspace.
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
