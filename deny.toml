@@ -8,3 +8,9 @@ deny = [
   # in this repo may depend on it directly.
   { crate = "chrono", wrappers = ["trash"], reason = "unmaintained, use jiff" },
 ]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# egui and winit are taken from storytold pinned forks (see [patch.crates-io] in Cargo.toml).
+allow-git = ["https://github.com/storytold/egui", "https://github.com/storytold/winit"]

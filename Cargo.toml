@@ -22,3 +22,23 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# egui from storytold's fork, pinned to one commit. It is upstream egui 0.37.0
+# plus a fix so a Grid lays out left to right under a right-to-left parent
+# (upstream makes the grid's rectangles infinite). Drop this patch when the fix
+# is in a released egui.
+[patch.crates-io]
+ecolor = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+eframe = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui-wgpu = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui-winit = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui_extras = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui_glow = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+egui_system_font_provider = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+emath = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+epaint = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui", rev = "f5025284445ea19c35f746d96fc0b75468b3f560" }
+# egui at that commit needs winit's IME-reset and clipboard additions, which only
+# storytold's winit 0.30.13 fork has. Pinned the same way as the egui fork's own workspace.
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
