@@ -714,8 +714,13 @@ impl Bridge {
                 }
             }
             _ => {
-                if let Some(def) = rows::defs_of(table).iter().find(|d| d.key == key) {
-                    self.push(Action::ToggleColumn(table, def.key));
+                let defs = rows::defs_of(table);
+                // The leading columns always stay on, like the menu shows.
+                let fixed = rows::fixed_columns(table);
+                if let Some(i) = defs.iter().position(|d| d.key == key)
+                    && i > fixed
+                {
+                    self.push(Action::ToggleColumn(table, defs[i].key));
                 }
             }
         }

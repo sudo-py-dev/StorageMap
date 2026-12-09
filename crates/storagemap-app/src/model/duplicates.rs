@@ -113,7 +113,7 @@ pub fn rows(tree: &Tree, groups: &[DuplicateGroup]) -> (Vec<Row>, u64) {
         if files.len() < 2 {
             continue;
         }
-        wasted += g.size * (files.len() as u64 - 1);
+        wasted = wasted.saturating_add(g.size.saturating_mul(files.len() as u64 - 1));
         out.push(Row::Group(index));
         out.extend(files.into_iter().map(Row::File));
     }

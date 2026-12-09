@@ -233,7 +233,7 @@ export component TreemapPage inherits Rectangle {
                 }
                 t := TouchArea {
                     mouse-cursor: pointer;
-                    moved => { S.treemap-pointer("move", self.mouse-x, self.mouse-y); }
+                    // pointer-event already reports moves; `moved` would send them twice.
                     changed has-hover => { if !self.has-hover { S.treemap-pointer("leave", 0, 0); } }
                     clicked => { S.treemap-pointer("click", self.mouse-x, self.mouse-y); }
                     double-clicked => { S.treemap-pointer("open", self.mouse-x, self.mouse-y); }

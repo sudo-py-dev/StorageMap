@@ -394,6 +394,7 @@ export component InlineSwitch inherits Rectangle {
 export component Check inherits Rectangle {
     in-out property <bool> checked;
     in property <string> label;
+    in property <bool> enabled: true;
     callback toggled(bool);
     width: 1.15rem;
     height: 1.15rem;
@@ -401,13 +402,16 @@ export component Check inherits Rectangle {
     border-width: checked ? 0px : 1.5px;
     border-color: t.has-hover ? Theme.accent : Theme.border-strong;
     background: checked ? Theme.primary : Theme.surface;
+    opacity: enabled ? 1 : 0.45;
     animate background { duration: Theme.fast; }
     accessible-role: checkbox;
     accessible-label: label;
     accessible-checked: checked;
-    accessible-action-default => { checked = !checked; toggled(checked); }
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { checked = !checked; toggled(checked); } }
     t := TouchArea {
-        mouse-cursor: pointer;
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => { root.checked = !root.checked; root.toggled(root.checked); }
     }
     if root.checked : Glyph {
@@ -713,6 +717,8 @@ export component Dialog inherits Rectangle {
     TouchArea {
         // Swallow clicks outside the card.
     }
+    // Wraps the card, so Escape reaches this scope from anything focused
+    // inside the dialog.
     FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape {
@@ -721,8 +727,7 @@ export component Dialog inherits Rectangle {
             }
             return reject;
         }
-    }
-    Card {
+        Card {
         width: min(root.card-width, root.width - 2 * Theme.s5);
         height: min(self.preferred-height, root.height - 2 * Theme.s5);
         drop-shadow-blur: 24px;
@@ -764,6 +769,7 @@ export component Dialog inherits Rectangle {
             }
             @children
         }
+    }
     }
 }
 

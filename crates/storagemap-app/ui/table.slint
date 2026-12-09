@@ -42,6 +42,8 @@ component HeaderCell inherits Rectangle {
     in property <Column> column;
     // Every column of the table, for the menu's show/hide list.
     in property <[Column]> all;
+    // Leading columns that cannot be hidden (the mark box and the name).
+    in property <int> lead: 0;
     // The mark box and the name column stay in place.
     in property <bool> fixed;
     in property <bool> first;
@@ -68,11 +70,11 @@ component HeaderCell inherits Rectangle {
                 activated => { root.action(root.column.key, "later"); }
             }
             MenuSeparator {}
-            for c in root.all : MenuItem {
+            for c[i] in root.all : MenuItem {
                 title: c.title;
                 checkable: true;
                 checked: c.visible;
-                enabled: c.kind != 2;
+                enabled: c.kind != 2 && i >= root.lead;
                 activated => { root.action(c.key, "toggle"); }
             }
             MenuSeparator {}
@@ -131,9 +133,13 @@ export component DataTable inherits Rectangle {
     callback header-clicked(string);
     callback column-action(string /* key */, string /* action */);
 
+    // Reveals (from the treemap, search or breadcrumbs) set the current
+    // row from Rust: keep it in view, like a keyboard move does.
+    changed current => { root.scroll-to(root.current); }
+
     // Keeps the current row in view after keyboard moves or reveals.
     public function scroll-to(index: int) {
-        if index < 0 { return; }
+        if index < 0 || index >= root.rows.length { return; }
         if index * Theme.row < -list.content-y {
             list.content-y = -index * Theme.row;
         } else if (index + 1) * Theme.row > -list.content-y + list.visible-height {
@@ -211,6 +217,7 @@ export component DataTable inherits Rectangle {
                     visible: c.visible;
                     column: c;
                     all: root.columns;
+                    lead: root.tree-mode ? 1 : 2;
                     fixed: ci <= (root.tree-mode ? 0 : 1);
                     first: ci <= (root.tree-mode ? 1 : 2);
                     last: ci == root.columns.length - 1;
