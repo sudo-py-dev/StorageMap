@@ -39,7 +39,7 @@ fn target(src: &Path, dest_dir: &Path) -> io::Result<PathBuf> {
 /// drives it is copied, then the original is deleted.
 pub fn move_into(src: &Path, dest_dir: &Path) -> io::Result<PathBuf> {
     let to = target(src, dest_dir)?;
-    match fs::rename(src, &to) {
+    match rename_no_replace(src, &to) {
         Ok(()) => Ok(to),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             copy_tree(src, &to)?;
@@ -73,10 +73,75 @@ fn copy_tree(src: &Path, to: &Path) -> io::Result<()> {
         }
         Ok(())
     } else {
+        // `create_new` fails if anything appeared at `to` since the check
+        // in `target`, so a file made in the meantime is never truncated.
+        let mut input = File::open(src)?;
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(to)?;
+        let result = io::copy(&mut input, &mut output)
+            .and_then(|_| output.set_permissions(meta.permissions()));
+        if result.is_err() {
+            drop(output);
+            let _ = fs::remove_file(to);
+        }
+        result
+    }
+}
+
+/// Renames `from` to `to`, failing with `AlreadyExists` instead of replacing
+/// whatever is there. The check and the rename are one atomic step where the
+/// system offers it (Linux `renameat2`, Windows `MoveFileExW`).
+fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Ok(()) => return Ok(()),
+            // The filesystem does not support the flag: check, then rename.
+            Err(rustix::io::Errno::INVAL | rustix::io::Errno::NOSYS) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+        let (f, t) = (wide(from), wide(to));
+        // SAFETY: both buffers are NUL-terminated and outlive the call. With
+        // no flags the call fails if `to` exists; it never replaces it.
+        if unsafe { MoveFileExW(f.as_ptr(), t.as_ptr(), 0) } != 0 {
+            return Ok(());
+        }
+        return Err(io::Error::last_os_error());
+    }
+    #[cfg(not(windows))]
+    {
         if fs::symlink_metadata(to).is_ok() {
             return Err(exists_error(to));
         }
-        fs::copy(src, to).map(drop)
+        fs::rename(from, to)
+    }
+}
+
+/// Whether both paths are the same file (a case-only rename on a
+/// case-insensitive filesystem), as opposed to two different files.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows names that differ only by case are one file.
+        let _ = (a, b);
+        true
     }
 }
 
@@ -253,10 +318,12 @@ pub fn rename(plan: &PlannedRename) -> io::Result<()> {
     }
     let old = plan.from.file_name().unwrap_or_default().to_string_lossy();
     let new = plan.to.file_name().unwrap_or_default().to_string_lossy();
-    if fs::symlink_metadata(&plan.to).is_ok() && !same_name_but_case(&old, &new) {
-        return Err(exists_error(&plan.to));
+    if same_name_but_case(&old, &new) && same_file(&plan.from, &plan.to) {
+        // `a.txt` -> `a.TXT` on a case-insensitive filesystem: the target is
+        // the file itself, so it is not a conflict and must be allowed.
+        return fs::rename(&plan.from, &plan.to);
     }
-    fs::rename(&plan.from, &plan.to)
+    rename_no_replace(&plan.from, &plan.to)
 }
 
 #[cfg(test)]
@@ -371,5 +438,65 @@ mod tests {
             fs::read_to_string(d.join("b2.txt")).expect("read"),
             "b2.txt"
         );
+    }
+
+    #[test]
+    fn rename_never_replaces_a_different_file_that_differs_only_by_case() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let d = dir.path();
+        write(&d.join("a.txt"), "lower");
+        // Only a case-sensitive filesystem can hold both names at once.
+        if fs::write(d.join("a.TXT"), "upper").is_err() || !d.join("a.txt").exists() {
+            return;
+        }
+        if fs::read_to_string(d.join("a.txt")).expect("read") != "lower" {
+            return; // case-insensitive: the second write replaced the first
+        }
+        let plan = PlannedRename {
+            from: d.join("a.txt"),
+            to: d.join("a.TXT"),
+            problem: None,
+        };
+        let err = rename(&plan).expect_err("must not replace");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(d.join("a.txt")).expect("read"), "lower");
+        assert_eq!(fs::read_to_string(d.join("a.TXT")).expect("read"), "upper");
+    }
+
+    #[test]
+    fn case_only_rename_of_a_single_file_still_works() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let d = dir.path();
+        write(&d.join("photo.jpg"), "x");
+        let plan = PlannedRename {
+            from: d.join("photo.jpg"),
+            to: d.join("PHOTO.JPG"),
+            problem: None,
+        };
+        rename(&plan).expect("rename");
+        let names: Vec<_> = fs::read_dir(d)
+            .expect("dir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["PHOTO.JPG"]);
+    }
+
+    #[test]
+    fn no_replace_rename_and_copy_leave_an_existing_target_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let d = dir.path();
+        write(&d.join("from"), "new");
+        write(&d.join("to"), "old");
+        let err = rename_no_replace(&d.join("from"), &d.join("to")).expect_err("exists");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(d.join("to")).expect("read"), "old");
+        assert!(d.join("from").exists());
+        // copy_tree refuses a file that already exists and keeps its content.
+        let err = copy_tree(&d.join("from"), &d.join("to")).expect_err("exists");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(d.join("to")).expect("read"), "old");
+        // An empty slot works for both.
+        rename_no_replace(&d.join("from"), &d.join("free")).expect("rename");
+        assert_eq!(fs::read_to_string(d.join("free")).expect("read"), "new");
     }
 }
