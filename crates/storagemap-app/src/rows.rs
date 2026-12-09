@@ -733,7 +733,7 @@ pub fn duplicates(f: &Fmt<'_>, scan: &ScanView) -> Table {
                     f.i.la("dup-each", &[("size", f.size(g.size).into())]),
                     f.i.la(
                         "dup-reclaimable",
-                        &[("size", f.size(g.size * copies.saturating_sub(1)).into())]
+                        &[("size", f.size(g.size.saturating_mul(copies.saturating_sub(1))).into())]
                     ),
                 );
                 if let Some(digest) = &g.sha256 {

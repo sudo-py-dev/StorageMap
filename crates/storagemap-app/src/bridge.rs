@@ -714,8 +714,13 @@ impl Bridge {
                 }
             }
             _ => {
-                if let Some(def) = rows::defs_of(table).iter().find(|d| d.key == key) {
-                    self.push(Action::ToggleColumn(table, def.key));
+                let defs = rows::defs_of(table);
+                // The leading columns always stay on, like the menu shows.
+                let fixed = rows::fixed_columns(table);
+                if let Some(i) = defs.iter().position(|d| d.key == key)
+                    && i > fixed
+                {
+                    self.push(Action::ToggleColumn(table, defs[i].key));
                 }
             }
         }
@@ -1311,6 +1316,7 @@ impl Bridge {
         let Some(scan) = &self.app.scan else {
             s.set_status("".into());
             s.set_status_end("".into());
+            s.set_progress_text("".into());
             s.set_disk_used(-1.0);
             return;
         };
@@ -1358,7 +1364,10 @@ impl Bridge {
                 ));
             }
         }
-        s.set_status(parts.join(" · ").into());
+        let status = parts.join(" · ");
+        // The scan banner shows the same line while the scan runs.
+        s.set_progress_text(if scan.scanning { status.clone() } else { String::new() }.into());
+        s.set_status(status.into());
         let volume = self
             .app
             .volumes

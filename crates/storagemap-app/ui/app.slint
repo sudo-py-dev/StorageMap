@@ -226,7 +226,7 @@ component StatusBar inherits Row {
     spacing: Theme.s3;
     height: 1.6rem;
     Text {
-        text: S.screen == 1 ? "" : S.status;
+        text: S.screen == 1 ? S.status : "";
         font-size: Theme.font-sm;
         color: Theme.muted;
         vertical-alignment: center;
@@ -322,6 +322,8 @@ export component AppWindow inherits Window {
         KeyBinding { keys: @keys(Control + "-"); activated => { S.act("zoom", -1, ""); } }
         KeyBinding { keys: @keys(Control + "0"); activated => { S.act("zoom", 0, ""); } }
         key-pressed(event) => {
+            // Escape cancels an open dialog before anything else.
+            if event.text == Key.Escape && S.dialog != 0 { S.act("dialog-cancel", 0, ""); return accept; }
             if event.text == Key.Escape && S.scanning { S.act("stop", 0, ""); return accept; }
             if event.text == Key.Backspace && S.can-up && S.page != 9 { S.act("up", 0, ""); return accept; }
             return reject;

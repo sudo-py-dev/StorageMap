@@ -283,6 +283,7 @@ impl ScanView {
         self.scroll_tree_to = None;
         self.hovered = None;
         self.duplicates = duplicates::State::default();
+        self.tree_filter = tree_rows::TreeFilter::default();
         self.treemap.invalidate();
         self.generation += 1;
         self.expansion_changed();

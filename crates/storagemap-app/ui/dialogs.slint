@@ -127,6 +127,8 @@ component ExportDialog inherits Dialog {
             Check {
                 checked: c.visible;
                 label: c.title;
+                // The path is always written, so its box stays on.
+                enabled: i > 0;
                 toggled => { S.act("export-column", i, ""); }
             }
             Label { text: c.title; font-size: Theme.font-md; horizontal-stretch: 0; }
@@ -200,13 +202,14 @@ export component SettingsPage inherits Rectangle {
     }
 
     TouchArea { }
+    // Wraps the card, so Escape reaches this scope from anything focused
+    // inside the settings.
     FocusScope {
         key-pressed(event) => {
             if event.text == Key.Escape { S.act("dialog-cancel", 0, ""); return accept; }
             return reject;
         }
-    }
-    Card {
+        Card {
         width: min(860px, root.width - 2 * Theme.s5);
         height: root.height - 2 * Theme.s5;
         drop-shadow-blur: 24px;
@@ -475,6 +478,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
         }
+    }
     }
 }
 
