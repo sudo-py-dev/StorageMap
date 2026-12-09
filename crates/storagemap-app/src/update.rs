@@ -235,8 +235,7 @@ pub fn download(release: &Release, progress: &DownloadProgress) -> Result<PathBu
     let expected = parse_checksum(&sums_text, &package.name)
         .ok_or_else(|| UpdateError::NoChecksum(package.name.clone()))?;
 
-    let dir = std::env::temp_dir().join(format!("{TEMP_PREFIX}{}", release.version));
-    fs::create_dir_all(&dir)?;
+    let dir = private_download_dir(&std::env::temp_dir(), &release.version)?;
     let target = dir.join(safe_file_name(&package.name));
     let response = agent.get(&package.url).call()?;
     if let Some(len) = response.body().content_length() {
@@ -247,7 +246,10 @@ pub fn download(release: &Release, progress: &DownloadProgress) -> Result<PathBu
         .into_with_config()
         .limit(MAX_INSTALLER_BYTES)
         .reader();
-    let mut file = fs::File::create(&target)?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     loop {
@@ -266,6 +268,35 @@ pub fn download(release: &Release, progress: &DownloadProgress) -> Result<PathBu
         return Err(UpdateError::ChecksumMismatch);
     }
     Ok(target)
+}
+
+/// Creates a new folder for one download that only this user can enter.
+///
+/// The temp folder is shared on Linux, and the package is later installed as
+/// root. A predictable name would let another local user create the folder
+/// first and swap the package after it was verified. So the name is random,
+/// the folder must not exist yet (`create` fails instead of reusing one),
+/// and on Unix it is created with mode 0700.
+fn private_download_dir(parent: &Path, version: &Version) -> io::Result<PathBuf> {
+    use std::hash::{BuildHasher, RandomState};
+    const ATTEMPTS: u32 = 16;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    for attempt in 0..ATTEMPTS {
+        // RandomState is seeded from the OS random source per instance.
+        let nonce = RandomState::new().hash_one((std::process::id(), attempt));
+        let dir = parent.join(format!("{TEMP_PREFIX}{version}-{nonce:016x}"));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "cannot create a private download folder",
+    ))
 }
 
 /// Keeps only `[A-Za-z0-9._-]` so a hostile asset name cannot escape `dir`.
@@ -382,7 +413,7 @@ pub fn install(package: &Path, method: Method) -> Result<Installed, UpdateError>
         }
         Method::Deb => {
             let status = Command::new("pkexec")
-                .args(["apt-get", "install", "-y", "--allow-downgrades"])
+                .args(["apt-get", "install", "-y"])
                 .arg(package)
                 .status();
             match status {
@@ -593,6 +624,29 @@ mod tests {
         );
         assert_eq!(strip_links("see [docs](u) and [x](y)!"), "see docs and x!");
         assert_eq!(strip_links("unclosed [link"), "unclosed [link");
+    }
+
+    #[test]
+    fn download_folder_is_new_and_private() {
+        let parent =
+            std::env::temp_dir().join(format!("storagemap-update-dir-test-{}", std::process::id()));
+        fs::create_dir_all(&parent).expect("parent");
+        let v = Version::new(9, 1, 0);
+        let a = private_download_dir(&parent, &v).expect("first");
+        let b = private_download_dir(&parent, &v).expect("second");
+        // Each download gets its own folder, never one that already existed.
+        assert_ne!(a, b);
+        assert!(
+            a.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("storagemap-update-9.1.0-"))
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&a).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o077, 0, "other users must not enter it");
+        }
+        fs::remove_dir_all(&parent).expect("cleanup");
     }
 
     #[test]
