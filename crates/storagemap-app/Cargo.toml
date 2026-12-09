@@ -1,7 +1,6 @@
 [package]
 name = "storagemap"
 description = "Fast disk space analyzer with treemap, snapshots and duplicate finder"
-homepage = "https://github.com/sudo-py-dev/StorageMap"
 repository = "https://github.com/sudo-py-dev/StorageMap"
 readme = "../../README.md"
 version.workspace = true
