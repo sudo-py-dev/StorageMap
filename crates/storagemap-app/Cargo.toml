@@ -16,7 +16,7 @@ storagemap-core = { path = "../storagemap-core", features = ["serde"] }
 # Slint crates move together: always the same exact version.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-2", "accessibility"] }
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-jiff = "0.2"
+jiff = "1.1"
 fluent-bundle = "0.16"
 unic-langid = { version = "0.9", features = ["macros"] }
 sys-locale = "0.3"
